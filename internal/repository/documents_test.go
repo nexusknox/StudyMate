@@ -167,15 +167,15 @@ func TestDocumentListFilters(t *testing.T) {
 		return strings.Join(s, ",")
 	}
 	cases := []struct {
-		filter repository.DocumentFilter
+		filter models.DocumentFilter
 		want   string
 	}{
-		{repository.DocumentFilter{}, "History_essay,Physics 100%,Organic chemistry"},
-		{repository.DocumentFilter{Query: "CHEM"}, "Organic chemistry"},
-		{repository.DocumentFilter{Query: "%"}, "Physics 100%"}, // wildcards are literal
-		{repository.DocumentFilter{Query: "_"}, "History_essay"},
-		{repository.DocumentFilter{CollectionID: chem.ID}, "Organic chemistry"},
-		{repository.DocumentFilter{Limit: 1}, "History_essay"},
+		{models.DocumentFilter{}, "History_essay,Physics 100%,Organic chemistry"},
+		{models.DocumentFilter{Query: "CHEM"}, "Organic chemistry"},
+		{models.DocumentFilter{Query: "%"}, "Physics 100%"}, // wildcards are literal
+		{models.DocumentFilter{Query: "_"}, "History_essay"},
+		{models.DocumentFilter{CollectionID: chem.ID}, "Organic chemistry"},
+		{models.DocumentFilter{Limit: 1}, "History_essay"},
 	}
 	for _, c := range cases {
 		docs, err := repo.ListForUser(ctx, alice.ID, c.filter)
@@ -187,7 +187,7 @@ func TestDocumentListFilters(t *testing.T) {
 		}
 	}
 	// Bob filtering by alice's collection sees nothing.
-	if docs, _ := repo.ListForUser(ctx, bob.ID, repository.DocumentFilter{CollectionID: chem.ID}); len(docs) != 0 {
+	if docs, _ := repo.ListForUser(ctx, bob.ID, models.DocumentFilter{CollectionID: chem.ID}); len(docs) != 0 {
 		t.Errorf("bob listed alice's collection: %v", titlesOf(docs))
 	}
 
@@ -195,7 +195,7 @@ func TestDocumentListFilters(t *testing.T) {
 	if err := repo.Create(ctx, newDocument(bob.ID, "sneaky"), chem.ID); !errors.Is(err, models.ErrNotFound) {
 		t.Errorf("create into foreign collection: %v", err)
 	}
-	if docs, _ := repo.ListForUser(ctx, bob.ID, repository.DocumentFilter{}); len(docs) != 1 {
+	if docs, _ := repo.ListForUser(ctx, bob.ID, models.DocumentFilter{}); len(docs) != 1 {
 		t.Errorf("failed create left a document behind: %d", len(docs))
 	}
 }

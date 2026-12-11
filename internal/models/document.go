@@ -66,3 +66,11 @@ type Collection struct {
 // ErrDuplicateCollection is returned when a user already has a collection
 // with the same name (case-insensitive).
 var ErrDuplicateCollection = errors.New("collection name already used")
+
+// DocumentFilter narrows a document listing. Zero values mean "no filter".
+type DocumentFilter struct {
+	CollectionID int64
+	// Query matches titles and original file names, case-insensitively.
+	Query string
+	Limit int
+}

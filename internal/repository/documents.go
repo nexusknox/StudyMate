@@ -86,16 +86,8 @@ func (r *DocumentRepository) GetForUser(ctx context.Context, userID, id int64) (
 		`SELECT `+documentColumns+` FROM documents WHERE id = $1 AND user_id = $2`, id, userID))
 }
 
-// DocumentFilter narrows a document listing. Zero values mean "no filter".
-type DocumentFilter struct {
-	CollectionID int64
-	// Query matches titles and original file names, case-insensitively.
-	Query string
-	Limit int
-}
-
 // ListForUser returns the user's documents, newest first.
-func (r *DocumentRepository) ListForUser(ctx context.Context, userID int64, f DocumentFilter) ([]models.Document, error) {
+func (r *DocumentRepository) ListForUser(ctx context.Context, userID int64, f models.DocumentFilter) ([]models.Document, error) {
 	limit := f.Limit
 	if limit <= 0 || limit > 500 {
 		limit = 500
