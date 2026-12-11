@@ -28,6 +28,7 @@ import (
 	"github.com/nexusknox/studymate/internal/render"
 	"github.com/nexusknox/studymate/internal/repository"
 	"github.com/nexusknox/studymate/internal/service"
+	"github.com/nexusknox/studymate/internal/storage"
 	"github.com/nexusknox/studymate/migrations"
 	"github.com/nexusknox/studymate/web"
 )
@@ -86,19 +87,32 @@ func run() error {
 	authSvc := service.NewAuthService(users, sessions, hasher, cfg.Session.Duration, logger)
 	accountSvc := service.NewAccountService(users, sessions, hasher, logger)
 
+	files, err := storage.NewLocal(cfg.Storage.DocumentPath)
+	if err != nil {
+		return err
+	}
+	documents := repository.NewDocumentRepository(db)
+	collections := repository.NewCollectionRepository(db)
+	documentSvc := service.NewDocumentService(documents, collections, files, cfg.Storage.MaxUploadBytes, logger)
+	collectionSvc := service.NewCollectionService(collections)
+
 	var h *handlers.Handlers
-	csrf := middleware.NewCSRF(csrfSigner, cfg.App.IsProduction(), cfg.Storage.MaxUploadBytes, logger,
+	csrf := middleware.NewCSRF(csrfSigner, cfg.App.IsProduction(), handlers.UploadRequestLimit(cfg.Storage.MaxUploadBytes), logger,
 		func(w http.ResponseWriter, r *http.Request) { h.CSRFFailed(w, r) })
 	h = handlers.New(handlers.Deps{
-		Auth:       authSvc,
-		Account:    accountSvc,
-		Renderer:   renderer,
-		Cookie:     middleware.SessionCookie{Name: cfg.Session.CookieName, Secure: cfg.App.IsProduction()},
-		CSRF:       csrf,
-		Logger:     logger,
-		DB:         db,
-		Production: cfg.App.IsProduction(),
+		Auth:           authSvc,
+		Account:        accountSvc,
+		Docs:           documentSvc,
+		Collections:    collectionSvc,
+		Renderer:       renderer,
+		Cookie:         middleware.SessionCookie{Name: cfg.Session.CookieName, Secure: cfg.App.IsProduction()},
+		CSRF:           csrf,
+		Logger:         logger,
+		DB:             db,
+		Production:     cfg.App.IsProduction(),
+		MaxUploadBytes: cfg.Storage.MaxUploadBytes,
 	})
+	csrf.OnBodyTooLarge(h.BodyTooLarge)
 
 	scheduler := jobs.NewScheduler(logger)
 	scheduler.Add(jobs.SessionCleanupTask(authSvc, cfg.Session.CleanupInterval, logger))
@@ -108,7 +122,9 @@ func run() error {
 		Addr:              cfg.App.Addr(),
 		Handler:           h.Routes(web.Static()),
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
+		// Long enough for a maximum-size upload on a slow connection;
+		// ReadHeaderTimeout still cuts off slow-header clients quickly.
+		ReadTimeout:       2 * time.Minute,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
@@ -117,7 +133,8 @@ func run() error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("server starting", "addr", srv.Addr, "env", cfg.App.Env, "base_url", cfg.App.BaseURL)
+		logger.Info("server starting", "addr", srv.Addr, "env", cfg.App.Env, "base_url", cfg.App.BaseURL,
+			"document_storage", files.Root())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
