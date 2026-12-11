@@ -4,9 +4,11 @@ StudyMate is an AI study assistant. Students upload their own study materials,
 ask questions answered from those materials with citations, and generate
 summaries, flashcards and quizzes.
 
-This repository currently contains **Phase 1: the foundation**. It covers
-accounts, sessions, the database layer and the responsive web shell. Document
-uploads and AI features come in later phases (see [TODO.md](TODO.md)).
+This repository currently contains **Phase 1 (foundation)** and **Phase 2
+(document upload and management)**: accounts and sessions, plus uploading,
+listing, renaming, downloading and deleting study documents and organizing
+them into collections. Text extraction and AI features come in later phases
+(see [TODO.md](TODO.md)).
 
 ## Stack
 
@@ -24,7 +26,9 @@ internal/config   environment configuration and .env loading
 internal/database connection pool, migration runner, schema check
 internal/models   domain types
 internal/repository  PostgreSQL data access (parameterized queries only)
-internal/service  business logic: registration, login, sessions, account settings
+internal/service  business logic: accounts, sessions, documents, collections
+internal/storage  local-disk document storage (random keys, per-user directories)
+internal/filetype upload type validation by extension and content
 internal/auth     password hashing, session tokens, CSRF token signing
 internal/middleware  sessions, CSRF, security headers, logging, recovery
 internal/handlers HTTP handlers and routes
@@ -95,11 +99,16 @@ PostgreSQL advisory lock prevents two migration runs at the same time.
 ## Configuration
 
 All settings are environment variables. `.env.example` lists every one with
-its default value. Phase 1 requires only `DATABASE_URL` and `SESSION_SECRET`.
+its default value. Only `DATABASE_URL` and `SESSION_SECRET` are required.
 
-The OpenAI, storage, chunking, retrieval and SMTP settings are already read
-and validated, but nothing uses them yet. Their features arrive in later
-phases.
+Document storage uses:
+
+- `DOCUMENT_STORAGE_PATH` (default `./data/documents`): directory for uploaded
+  files. It is created on startup. Back it up together with the database.
+- `MAX_UPLOAD_SIZE_MB` (default `25`): per-file upload limit.
+
+The OpenAI, chunking, retrieval and SMTP settings are already read and
+validated, but nothing uses them yet. Their features arrive in later phases.
 
 ## Tests
 
@@ -135,3 +144,41 @@ These tests are skipped when the variable is unset.
 - Responses carry a Content-Security-Policy and other security headers.
 - Login failures return a generic message, and their timing does not reveal
   whether an account exists.
+
+## Documents and collections
+
+- Supported uploads: PDF, DOCX, TXT and Markdown (`.md`, `.markdown`).
+- Each upload starts with the processing status **Waiting for processing**
+  (`pending`). Phase 3 adds the extraction workers that move documents to
+  `processing`, `ready` or `failed`.
+- Collections group documents by course or subject. A document can be in
+  several collections. Deleting a collection keeps its documents.
+- The document list can be filtered by collection and searched by title or
+  file name.
+
+### Upload safety
+
+- **Size:** request bodies are capped at the configured limit plus a small
+  allowance for the form. Files just over the limit get a message on the form.
+  Larger bodies are cut off while reading, and the user sees a
+  "File too large" page.
+- **Type:** the extension must be one of the supported types, and the content
+  must match it. A PDF must start with `%PDF-`. A DOCX must be a ZIP archive
+  containing `word/document.xml` and `[Content_Types].xml`. TXT and Markdown
+  must be valid UTF-8 with no NUL or other binary control characters. Anything
+  else is rejected.
+- **Storage paths:** the client's file name is never used on disk. Files are
+  stored as `DOCUMENT_STORAGE_PATH/<user id>/<random 128-bit hex>`. Storage
+  keys are validated by pattern, in code and by a database constraint, before
+  they become a path. The cleaned original file name is kept only for display
+  and downloads.
+- **Integrity:** uploads are written to a temporary file and renamed into
+  place. A SHA-256 checksum is recorded. If saving the metadata fails, the
+  file is removed. Deleting a document removes its file.
+- **Ownership:** every document and collection query is scoped by user id,
+  and another user's records return 404. The `collection_documents` link table
+  has foreign keys on `(id, user_id)`, so the database itself cannot link one
+  user's document into another user's collection.
+- **Downloads** are always sent as `Content-Disposition: attachment` with the
+  stored content type, `X-Content-Type-Options: nosniff`, a sandboxing
+  Content-Security-Policy and `Cache-Control: private, no-store`.
