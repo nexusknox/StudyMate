@@ -18,6 +18,7 @@ import (
 	"github.com/nexusknox/studymate/internal/middleware"
 	"github.com/nexusknox/studymate/internal/render"
 	"github.com/nexusknox/studymate/internal/service"
+	"github.com/nexusknox/studymate/internal/storage"
 	"github.com/nexusknox/studymate/internal/testutil"
 	"github.com/nexusknox/studymate/web"
 )
@@ -30,7 +31,12 @@ type app struct {
 	server   *httptest.Server
 	sessions *testutil.MemorySessions
 	clock    *testutil.Clock
+	// storageDir is where uploaded files are written.
+	storageDir string
 }
+
+// testMaxUpload is the per-file upload limit used by handler tests.
+const testMaxUpload = 64 << 10
 
 func newApp(t *testing.T) *app {
 	t.Helper()
@@ -53,23 +59,34 @@ func newApp(t *testing.T) *app {
 	users, sessions := store.Users(), store.Sessions()
 	authSvc := service.NewAuthService(users, sessions, hasher, time.Hour, logger, service.WithClock(clock.Now))
 	accountSvc := service.NewAccountService(users, sessions, hasher, logger, service.WithClock(clock.Now))
+	storageDir := t.TempDir()
+	files, err := storage.NewLocal(storageDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docSvc := service.NewDocumentService(store.Documents(), store.Collections(), files, testMaxUpload, logger)
+	collectionSvc := service.NewCollectionService(store.Collections())
 
 	var h *handlers.Handlers
-	csrf := middleware.NewCSRF(signer, false, 1<<20, logger, func(w http.ResponseWriter, r *http.Request) {
+	csrf := middleware.NewCSRF(signer, false, handlers.UploadRequestLimit(testMaxUpload), logger, func(w http.ResponseWriter, r *http.Request) {
 		h.CSRFFailed(w, r)
 	})
 	h = handlers.New(handlers.Deps{
-		Auth:     authSvc,
-		Account:  accountSvc,
-		Renderer: renderer,
-		Cookie:   middleware.SessionCookie{Name: "sid"},
-		CSRF:     csrf,
-		Logger:   logger,
-		DB:       okPinger{},
+		Auth:           authSvc,
+		Account:        accountSvc,
+		Docs:           docSvc,
+		Collections:    collectionSvc,
+		Renderer:       renderer,
+		Cookie:         middleware.SessionCookie{Name: "sid"},
+		CSRF:           csrf,
+		Logger:         logger,
+		DB:             okPinger{},
+		MaxUploadBytes: testMaxUpload,
 	})
+	csrf.OnBodyTooLarge(h.BodyTooLarge)
 	srv := httptest.NewServer(h.Routes(web.Static()))
 	t.Cleanup(srv.Close)
-	return &app{server: srv, sessions: sessions, clock: clock}
+	return &app{server: srv, sessions: sessions, clock: clock, storageDir: storageDir}
 }
 
 // browser is an HTTP client with a cookie jar that does not follow redirects.
@@ -91,6 +108,7 @@ type response struct {
 	status   int
 	location string
 	body     string
+	header   http.Header
 }
 
 func (b *browser) do(req *http.Request) response {
@@ -109,7 +127,7 @@ func (b *browser) do(req *http.Request) response {
 			break
 		}
 	}
-	return response{status: res.StatusCode, location: res.Header.Get("Location"), body: sb.String()}
+	return response{status: res.StatusCode, location: res.Header.Get("Location"), body: sb.String(), header: res.Header}
 }
 
 func (b *browser) get(path string) response {
