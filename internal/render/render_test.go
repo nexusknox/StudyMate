@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nexusknox/studymate/internal/models"
 	"github.com/nexusknox/studymate/internal/render"
@@ -25,14 +26,35 @@ func newRenderer(t *testing.T) *render.Renderer {
 
 var user = &models.User{ID: 1, DisplayName: "Amina Student", Email: "amina@example.com"}
 
+var (
+	doc = models.Document{ID: 7, UserID: 1, Title: "Cell biology", OriginalFilename: "cells.pdf",
+		FileType: "pdf", SizeBytes: 2048, Status: models.StatusPending, CreatedAt: time.Now()}
+	collection = models.Collection{ID: 3, UserID: 1, Name: "Biology", Description: "BIO 101", DocumentCount: 1}
+	other      = models.Collection{ID: 4, UserID: 1, Name: "Chemistry"}
+)
+
 func pages() map[string]*render.PageData {
 	return map[string]*render.PageData{
-		"home":      {CSRFToken: "tok"},
-		"login":     {CSRFToken: "tok", Form: map[string]string{"email": "a@b.co"}},
-		"register":  {CSRFToken: "tok", Errors: validation.Errors{"email": "bad"}},
-		"dashboard": {CSRFToken: "tok", CurrentUser: user, Nav: "dashboard"},
-		"settings":  {CSRFToken: "tok", CurrentUser: user, Nav: "settings", Flash: "Saved"},
-		"error":     {CSRFToken: "tok", Data: map[string]any{"Status": 404, "Heading": "Not found", "Message": "x"}},
+		"home":     {CSRFToken: "tok"},
+		"login":    {CSRFToken: "tok", Form: map[string]string{"email": "a@b.co"}},
+		"register": {CSRFToken: "tok", Errors: validation.Errors{"email": "bad"}},
+		"dashboard": {CSRFToken: "tok", CurrentUser: user, Nav: "dashboard", Data: map[string]any{
+			"Recent": []models.Document{doc}, "Collections": []models.Collection{collection}}},
+		"documents": {CSRFToken: "tok", CurrentUser: user, Nav: "documents", Data: map[string]any{
+			"Documents": []models.Document{doc}, "Collections": []models.Collection{collection},
+			"Active": &collection, "Filtered": true}},
+		"document_upload": {CSRFToken: "tok", CurrentUser: user, Errors: validation.Errors{"file": "bad"},
+			Form: map[string]string{"collection_id": "3"}, Data: map[string]any{
+				"Collections": []models.Collection{collection}, "MaxBytes": int64(1 << 20), "MaxSize": "1 MB", "Accept": ".pdf"}},
+		"document": {CSRFToken: "tok", CurrentUser: user, Form: map[string]string{"title": "x"}, Data: map[string]any{
+			"Document": &doc, "Collections": []models.Collection{collection},
+			"Available": []models.Collection{other}, "HasAny": true}},
+		"collections": {CSRFToken: "tok", CurrentUser: user, Data: map[string]any{
+			"Collections": []models.Collection{collection, other}}},
+		"collection": {CSRFToken: "tok", CurrentUser: user, Data: map[string]any{
+			"Collection": &collection, "Documents": []models.Document{doc}}},
+		"settings": {CSRFToken: "tok", CurrentUser: user, Nav: "settings", Flash: "Saved"},
+		"error":    {CSRFToken: "tok", Data: map[string]any{"Status": 404, "Heading": "Not found", "Message": "x"}},
 	}
 }
 
@@ -72,7 +94,7 @@ func TestRenderEscapesUserInput(t *testing.T) {
 	r := newRenderer(t)
 	rec := httptest.NewRecorder()
 	evil := &models.User{DisplayName: `<script>alert(1)</script>`, Email: "x@y.z"}
-	r.Render(rec, http.StatusOK, "dashboard", &render.PageData{CurrentUser: evil})
+	r.Render(rec, http.StatusOK, "dashboard", &render.PageData{CurrentUser: evil, Data: map[string]any{}})
 	if strings.Contains(rec.Body.String(), "<script>alert(1)</script>") {
 		t.Error("user input was not escaped")
 	}
@@ -84,5 +106,27 @@ func TestRenderUnknownPage(t *testing.T) {
 	r.Render(rec, http.StatusOK, "nope", nil)
 	if rec.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d", rec.Code)
+	}
+}
+
+func TestUploadFormIsMultipart(t *testing.T) {
+	r := newRenderer(t)
+	rec := httptest.NewRecorder()
+	r.Render(rec, http.StatusOK, "document_upload", pages()["document_upload"])
+	body := rec.Body.String()
+	if !strings.Contains(body, `enctype="multipart/form-data"`) || !strings.Contains(body, `<option value="3" selected>`) {
+		t.Errorf("upload form wrong:\n%s", body)
+	}
+}
+
+func TestDocumentPagesEscapeUserContent(t *testing.T) {
+	r := newRenderer(t)
+	evil := doc
+	evil.Title = `<img src=x onerror=alert(1)>`
+	evil.OriginalFilename = `<script>x</script>.pdf`
+	rec := httptest.NewRecorder()
+	r.Render(rec, http.StatusOK, "document", &render.PageData{CurrentUser: user, Data: map[string]any{"Document": &evil}})
+	if body := rec.Body.String(); strings.Contains(body, "<img src=x") || strings.Contains(body, "<script>x") {
+		t.Error("document metadata was not escaped")
 	}
 }

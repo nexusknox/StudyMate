@@ -1,0 +1,66 @@
+{{define "content"}}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb small">
+        <li class="breadcrumb-item"><a href="/documents">My documents</a></li>
+        <li class="breadcrumb-item active" aria-current="page">Upload</li>
+    </ol>
+</nav>
+<h1 class="h3 mb-3">Upload a document</h1>
+
+<div class="row">
+    <div class="col-lg-7">
+        <div class="card">
+            <div class="card-body">
+                <form method="post" action="/documents" enctype="multipart/form-data" novalidate>
+                    {{template "csrf" .}}
+                    <div class="mb-3">
+                        <label class="form-label" for="file">File</label>
+                        <input class="form-control{{if index .Errors "file"}} is-invalid{{end}}" type="file"
+                               id="file" name="file" accept="{{.Data.Accept}}" required
+                               data-max-bytes="{{.Data.MaxBytes}}" data-max-size="{{.Data.MaxSize}}"
+                               aria-describedby="fileHelp">
+                        <div id="fileHelp" class="form-text">PDF, Word (DOCX), text (TXT) or Markdown (MD) files up to {{.Data.MaxSize}}.</div>
+                        {{template "fieldError" (index .Errors "file")}}
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="title">Title <span class="text-body-secondary small">(optional)</span></label>
+                        <input class="form-control{{if index .Errors "title"}} is-invalid{{end}}" type="text"
+                               id="title" name="title" maxlength="200" value="{{index .Form "title"}}"
+                               aria-describedby="titleHelp">
+                        <div id="titleHelp" class="form-text">Defaults to the file name.</div>
+                        {{template "fieldError" (index .Errors "title")}}
+                    </div>
+                    {{if .Data.Collections}}
+                    <div class="mb-3">
+                        <label class="form-label" for="collection_id">Collection <span class="text-body-secondary small">(optional)</span></label>
+                        {{$selected := index .Form "collection_id"}}
+                        <select class="form-select{{if index .Errors "collection_id"}} is-invalid{{end}}"
+                                id="collection_id" name="collection_id">
+                            <option value="">No collection</option>
+                            {{range .Data.Collections}}
+                                <option value="{{.ID}}"{{if eq $selected (printf "%d" .ID)}} selected{{end}}>{{.Name}}</option>
+                            {{end}}
+                        </select>
+                        {{template "fieldError" (index .Errors "collection_id")}}
+                    </div>
+                    {{end}}
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-primary" type="submit">Upload</button>
+                        <a class="btn btn-outline-secondary" href="/documents">Cancel</a>
+                    </div>
+                </form>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-5 mt-4 mt-lg-0">
+        <div class="card bg-light border-0">
+            <div class="card-body small text-body-secondary">
+                <h2 class="h6 text-body">What happens next?</h2>
+                <p class="mb-0">Your file is stored privately and only you can see it. After upload it waits
+                    to be processed; text extraction for search and the AI study partner arrives in a
+                    later update.</p>
+            </div>
+        </div>
+    </div>
+</div>
+{{end}}

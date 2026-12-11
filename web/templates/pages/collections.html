@@ -1,0 +1,39 @@
+{{define "content"}}
+<h1 class="h3 mb-1">Collections</h1>
+<p class="text-body-secondary mb-4">Group your materials by course, subject or exam.</p>
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        {{with .Data.Collections}}
+            <div class="list-group">
+                {{range .}}
+                    <a class="list-group-item list-group-item-action d-flex justify-content-between align-items-start gap-3"
+                       href="/collections/{{.ID}}">
+                        <div class="text-break">
+                            <div class="fw-semibold">{{.Name}}</div>
+                            {{with .Description}}<div class="small text-body-secondary">{{.}}</div>{{end}}
+                        </div>
+                        <span class="badge text-bg-light border text-nowrap">{{.DocumentCount}} {{if eq .DocumentCount 1}}document{{else}}documents{{end}}</span>
+                    </a>
+                {{end}}
+            </div>
+        {{else}}
+            <div class="empty-state text-center text-body-secondary py-5 bg-white">
+                <p class="mb-0">No collections yet. Create one to organize your documents.</p>
+            </div>
+        {{end}}
+    </div>
+    <div class="col-lg-4">
+        <section class="card" aria-labelledby="newCollectionHeading">
+            <div class="card-body">
+                <h2 class="h5 mb-3" id="newCollectionHeading">New collection</h2>
+                <form method="post" action="/collections" novalidate>
+                    {{template "csrf" .}}
+                    {{template "collectionFields" .}}
+                    <button class="btn btn-primary" type="submit">Create collection</button>
+                </form>
+            </div>
+        </section>
+    </div>
+</div>
+{{end}}

@@ -1,0 +1,47 @@
+{{define "content"}}
+{{$d := .Data}}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+        <h1 class="h3 mb-0">My documents</h1>
+        {{with $d.Active}}<p class="text-body-secondary mb-0">In collection <a href="/collections/{{.ID}}">{{.Name}}</a></p>{{end}}
+    </div>
+    <a class="btn btn-primary" href="/documents/upload{{with $d.Active}}?collection={{.ID}}{{end}}">Upload document</a>
+</div>
+
+<form method="get" action="/documents" class="row g-2 mb-3" role="search">
+    <div class="col-sm-6 col-lg-5">
+        <label class="visually-hidden" for="q">Search documents</label>
+        <input class="form-control" type="search" id="q" name="q" maxlength="100"
+               placeholder="Search by title or file name" value="{{index .Form "q"}}">
+    </div>
+    {{if $d.Collections}}
+    <div class="col-sm-4 col-lg-3">
+        <label class="visually-hidden" for="collectionFilter">Collection</label>
+        <select class="form-select" id="collectionFilter" name="collection">
+            <option value="">All collections</option>
+            {{range $d.Collections}}
+                <option value="{{.ID}}"{{if and $d.Active (eq .ID $d.Active.ID)}} selected{{end}}>{{.Name}}</option>
+            {{end}}
+        </select>
+    </div>
+    {{end}}
+    <div class="col-auto">
+        <button class="btn btn-outline-secondary" type="submit">Search</button>
+        {{if $d.Filtered}}<a class="btn btn-link" href="/documents">Clear</a>{{end}}
+    </div>
+</form>
+
+{{if $d.Documents}}
+    <div class="card">{{template "documentTable" $d.Documents}}</div>
+{{else}}
+    <div class="empty-state text-center text-body-secondary py-5 bg-white">
+        {{if $d.Filtered}}
+            <p class="mb-0">No documents match your search.</p>
+        {{else}}
+            <p class="mb-1">You haven't uploaded any study materials yet.</p>
+            <p class="small mb-3">Upload PDF, Word (DOCX), text or Markdown files.</p>
+            <a class="btn btn-primary btn-sm" href="/documents/upload">Upload your first document</a>
+        {{end}}
+    </div>
+{{end}}
+{{end}}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nexusknox/studymate/internal/models"
+	"github.com/nexusknox/studymate/internal/service"
 	"github.com/nexusknox/studymate/internal/validation"
 )
 
@@ -126,11 +127,34 @@ var funcs = template.FuncMap{
 		}
 		return t.Format("2 Jan 2006")
 	},
-	"datetime": func(t *time.Time) string {
-		if t == nil || t.IsZero() {
+	// datetime accepts a time.Time or a *time.Time (nil shows a dash).
+	"datetime": func(v any) string {
+		var t time.Time
+		switch v := v.(type) {
+		case time.Time:
+			t = v
+		case *time.Time:
+			if v != nil {
+				t = *v
+			}
+		}
+		if t.IsZero() {
 			return "—"
 		}
 		return t.Format("2 Jan 2006 15:04")
+	},
+	"filesize": service.FormatBytes,
+	// statusClass picks the Bootstrap badge colour for a processing status.
+	"statusClass": func(s models.DocumentStatus) string {
+		switch s {
+		case models.StatusReady:
+			return "text-bg-success"
+		case models.StatusFailed:
+			return "text-bg-danger"
+		case models.StatusProcessing:
+			return "text-bg-info"
+		}
+		return "text-bg-secondary"
 	},
 	"firstName": func(name string) string {
 		if i := strings.IndexByte(name, ' '); i > 0 {

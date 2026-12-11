@@ -1,0 +1,50 @@
+{{/* statusBadge renders a document's processing status.
+     Usage: {{template "statusBadge" .Status}} */}}
+{{define "statusBadge"}}<span class="badge rounded-pill {{statusClass .}}">{{.Label}}</span>{{end}}
+
+{{/* documentTable lists documents. The context is a slice of models.Document. */}}
+{{define "documentTable"}}
+<div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+        <thead>
+        <tr>
+            <th scope="col">Title</th>
+            <th scope="col" class="d-none d-md-table-cell">Type</th>
+            <th scope="col" class="d-none d-md-table-cell">Size</th>
+            <th scope="col">Status</th>
+            <th scope="col" class="d-none d-sm-table-cell">Uploaded</th>
+        </tr>
+        </thead>
+        <tbody>
+        {{range .}}
+            <tr>
+                <td>
+                    <a href="/documents/{{.ID}}" class="fw-semibold text-decoration-none text-break">{{.Title}}</a>
+                    <div class="small text-body-secondary text-break">{{.OriginalFilename}}</div>
+                </td>
+                <td class="d-none d-md-table-cell small text-uppercase">{{.FileType}}</td>
+                <td class="d-none d-md-table-cell small text-nowrap">{{filesize .SizeBytes}}</td>
+                <td>{{template "statusBadge" .Status}}</td>
+                <td class="d-none d-sm-table-cell small text-nowrap">{{date .CreatedAt}}</td>
+            </tr>
+        {{end}}
+        </tbody>
+    </table>
+</div>
+{{end}}
+
+{{/* collectionFields renders the name and description inputs. */}}
+{{define "collectionFields"}}
+<div class="mb-3">
+    <label class="form-label" for="name">Name</label>
+    <input class="form-control{{if index .Errors "name"}} is-invalid{{end}}" type="text" id="name" name="name"
+           maxlength="100" required value="{{index .Form "name"}}" placeholder="e.g. BIO 101">
+    {{template "fieldError" (index .Errors "name")}}
+</div>
+<div class="mb-3">
+    <label class="form-label" for="description">Description <span class="text-body-secondary small">(optional)</span></label>
+    <textarea class="form-control{{if index .Errors "description"}} is-invalid{{end}}" id="description"
+              name="description" rows="2" maxlength="500">{{index .Form "description"}}</textarea>
+    {{template "fieldError" (index .Errors "description")}}
+</div>
+{{end}}

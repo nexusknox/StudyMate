@@ -1,0 +1,107 @@
+{{define "content"}}
+{{$doc := .Data.Document}}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb small">
+        <li class="breadcrumb-item"><a href="/documents">My documents</a></li>
+        <li class="breadcrumb-item active text-break" aria-current="page">{{$doc.Title}}</li>
+    </ol>
+</nav>
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-4">
+    <div>
+        <h1 class="h3 mb-1 text-break">{{$doc.Title}}</h1>
+        {{template "statusBadge" $doc.Status}}
+    </div>
+    <a class="btn btn-primary" href="/documents/{{$doc.ID}}/download">Download</a>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-7">
+        <section class="card mb-4" aria-labelledby="detailsHeading">
+            <div class="card-body">
+                <h2 class="h5 mb-3" id="detailsHeading">Details</h2>
+                <dl class="row small mb-0">
+                    <dt class="col-sm-4 text-body-secondary fw-normal">File name</dt>
+                    <dd class="col-sm-8 text-break">{{$doc.OriginalFilename}}</dd>
+                    <dt class="col-sm-4 text-body-secondary fw-normal">Type</dt>
+                    <dd class="col-sm-8 text-uppercase">{{$doc.FileType}}</dd>
+                    <dt class="col-sm-4 text-body-secondary fw-normal">Size</dt>
+                    <dd class="col-sm-8">{{filesize $doc.SizeBytes}}</dd>
+                    <dt class="col-sm-4 text-body-secondary fw-normal">Uploaded</dt>
+                    <dd class="col-sm-8">{{datetime $doc.CreatedAt}}</dd>
+                    <dt class="col-sm-4 text-body-secondary fw-normal">Processing</dt>
+                    <dd class="col-sm-8">
+                        {{$doc.Status.Label}}
+                        {{if eq $doc.Status "pending"}}<div class="text-body-secondary">Text extraction will run once document processing is available.</div>{{end}}
+                        {{with $doc.StatusMessage}}<div class="text-body-secondary">{{.}}</div>{{end}}
+                    </dd>
+                    <dt class="col-sm-4 text-body-secondary fw-normal">SHA-256</dt>
+                    <dd class="col-sm-8 font-monospace text-break mb-0">{{$doc.ChecksumSHA256}}</dd>
+                </dl>
+            </div>
+        </section>
+
+        <section class="card" aria-labelledby="renameHeading">
+            <div class="card-body">
+                <h2 class="h5 mb-3" id="renameHeading">Rename</h2>
+                <form method="post" action="/documents/{{$doc.ID}}/rename" novalidate>
+                    {{template "csrf" .}}
+                    <div class="mb-3">
+                        <label class="form-label" for="title">Title</label>
+                        <input class="form-control{{if index .Errors "title"}} is-invalid{{end}}" type="text"
+                               id="title" name="title" maxlength="200" required value="{{index .Form "title"}}">
+                        {{template "fieldError" (index .Errors "title")}}
+                    </div>
+                    <button class="btn btn-outline-primary" type="submit">Save title</button>
+                </form>
+            </div>
+        </section>
+    </div>
+
+    <div class="col-lg-5">
+        <section class="card mb-4" aria-labelledby="collectionsHeading">
+            <div class="card-body">
+                <h2 class="h5 mb-3" id="collectionsHeading">Collections</h2>
+                {{with .Data.Collections}}
+                    <ul class="list-group list-group-flush mb-3">
+                        {{range .}}
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                <a href="/collections/{{.ID}}" class="text-break">{{.Name}}</a>
+                                <form method="post" action="/documents/{{$doc.ID}}/collections/{{.ID}}/remove" class="m-0">
+                                    {{template "csrf" $}}
+                                    <button class="btn btn-sm btn-link text-danger" type="submit">Remove</button>
+                                </form>
+                            </li>
+                        {{end}}
+                    </ul>
+                {{else}}
+                    <p class="small text-body-secondary">This document is not in any collection.</p>
+                {{end}}
+                {{if .Data.Available}}
+                    <form method="post" action="/documents/{{$doc.ID}}/collections" class="d-flex gap-2">
+                        {{template "csrf" .}}
+                        <label class="visually-hidden" for="add_collection">Collection</label>
+                        <select class="form-select form-select-sm" id="add_collection" name="collection_id" required>
+                            {{range .Data.Available}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+                        </select>
+                        <button class="btn btn-sm btn-outline-primary text-nowrap" type="submit">Add</button>
+                    </form>
+                {{else if not .Data.HasAny}}
+                    <a class="small" href="/collections">Create a collection</a>
+                {{end}}
+            </div>
+        </section>
+
+        <section class="card border-danger-subtle" aria-labelledby="deleteHeading">
+            <div class="card-body">
+                <h2 class="h5 mb-1" id="deleteHeading">Delete document</h2>
+                <p class="small text-body-secondary">This permanently removes the file and its details.</p>
+                <form method="post" action="/documents/{{$doc.ID}}/delete"
+                      data-confirm="Delete this document permanently?">
+                    {{template "csrf" .}}
+                    <button class="btn btn-outline-danger" type="submit">Delete</button>
+                </form>
+            </div>
+        </section>
+    </div>
+</div>
+{{end}}
