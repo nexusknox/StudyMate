@@ -124,11 +124,11 @@ func run() error {
 		ReadHeaderTimeout: 5 * time.Second,
 		// Long enough for a maximum-size upload on a slow connection;
 		// ReadHeaderTimeout still cuts off slow-header clients quickly.
-		ReadTimeout:       2 * time.Minute,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+		ReadTimeout:    2 * time.Minute,
+		WriteTimeout:   60 * time.Second,
+		IdleTimeout:    120 * time.Second,
+		MaxHeaderBytes: 1 << 20,
+		ErrorLog:       slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
 	}
 
 	errCh := make(chan error, 1)
