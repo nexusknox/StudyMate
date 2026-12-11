@@ -13,6 +13,15 @@ var flashMessages = map[string]string{
 	"password_changed": "Your password has been changed. Other sessions were signed out.",
 	"welcome":          "Welcome to StudyMate! Your account is ready.",
 	"logged_out":       "You have been logged out.",
+
+	"document_uploaded":  "Your document was uploaded. It is waiting to be processed.",
+	"document_renamed":   "The document was renamed.",
+	"document_deleted":   "The document was deleted.",
+	"collection_created": "The collection was created.",
+	"collection_updated": "The collection was updated.",
+	"collection_deleted": "The collection was deleted. Its documents were kept.",
+	"collection_added":   "The document was added to the collection.",
+	"collection_removed": "The document was removed from the collection.",
 }
 
 const flashCookieName = "studymate_flash"

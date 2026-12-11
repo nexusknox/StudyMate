@@ -38,14 +38,18 @@ type Pinger interface {
 
 // Deps are the dependencies of the HTTP layer.
 type Deps struct {
-	Auth       AuthService
-	Account    AccountService
-	Renderer   *render.Renderer
-	Cookie     middleware.SessionCookie
-	CSRF       *middleware.CSRF
-	Logger     *slog.Logger
-	DB         Pinger
-	Production bool
+	Auth        AuthService
+	Account     AccountService
+	Docs        DocumentService
+	Collections CollectionService
+	Renderer    *render.Renderer
+	Cookie      middleware.SessionCookie
+	CSRF        *middleware.CSRF
+	Logger      *slog.Logger
+	DB          Pinger
+	Production  bool
+	// MaxUploadBytes is the per-file upload limit.
+	MaxUploadBytes int64
 }
 
 // Handlers implements the application's HTTP endpoints.

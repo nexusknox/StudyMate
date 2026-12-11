@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/nexusknox/studymate/internal/models"
 )
 
 // Home renders the landing page.
@@ -13,8 +15,24 @@ func (h *Handlers) Home(w http.ResponseWriter, r *http.Request) {
 
 // Dashboard renders the signed-in user's dashboard.
 func (h *Handlers) Dashboard(w http.ResponseWriter, r *http.Request) {
-	h.Renderer.Render(w, http.StatusOK, "dashboard", h.page(w, r, "Dashboard", "dashboard"))
+	userID := currentUserID(r)
+	recent, err := h.Docs.List(r.Context(), userID, models.DocumentFilter{Limit: recentDocuments})
+	if err != nil {
+		h.serverError(w, r, err)
+		return
+	}
+	collections, err := h.Collections.List(r.Context(), userID)
+	if err != nil {
+		h.serverError(w, r, err)
+		return
+	}
+	p := h.page(w, r, "Dashboard", "dashboard")
+	p.Data = map[string]any{"Recent": recent, "Collections": collections}
+	h.Renderer.Render(w, http.StatusOK, "dashboard", p)
 }
+
+// recentDocuments is how many recent uploads the dashboard lists.
+const recentDocuments = 5
 
 // Health reports whether the app and database are reachable.
 func (h *Handlers) Health(w http.ResponseWriter, r *http.Request) {
