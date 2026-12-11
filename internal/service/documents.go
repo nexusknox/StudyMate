@@ -91,7 +91,7 @@ func (s *DocumentService) Upload(ctx context.Context, userID int64, in UploadInp
 			return nil, err
 		}
 	}
-	if in.CollectionID > 0 {
+	if in.CollectionID != 0 {
 		if _, err := s.collections.GetForUser(ctx, userID, in.CollectionID); errors.Is(err, models.ErrNotFound) {
 			v.Add("collection_id", "Choose one of your collections.")
 		} else if err != nil {
