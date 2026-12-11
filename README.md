@@ -1,0 +1,137 @@
+# StudyMate
+
+StudyMate is an AI study assistant. Students upload their own study materials,
+ask questions answered from those materials with citations, and generate
+summaries, flashcards and quizzes.
+
+This repository currently contains **Phase 1: the foundation**. It covers
+accounts, sessions, the database layer and the responsive web shell. Document
+uploads and AI features come in later phases (see [TODO.md](TODO.md)).
+
+## Stack
+
+- Go (standard library `net/http`, `html/template`, `database/sql`, `log/slog`)
+- PostgreSQL (via the `pgx` driver)
+- Server-rendered HTML with Bootstrap 5 loaded from a CDN with SRI hashes
+- bcrypt password hashing (`golang.org/x/crypto`)
+
+## Project layout
+
+```
+cmd/server        web server entry point
+cmd/migrate       migration command (up | down | status)
+internal/config   environment configuration and .env loading
+internal/database connection pool, migration runner, schema check
+internal/models   domain types
+internal/repository  PostgreSQL data access (parameterized queries only)
+internal/service  business logic: registration, login, sessions, account settings
+internal/auth     password hashing, session tokens, CSRF token signing
+internal/middleware  sessions, CSRF, security headers, logging, recovery
+internal/handlers HTTP handlers and routes
+internal/render   template rendering
+internal/jobs     background jobs (expired session cleanup)
+internal/validation  input validation helpers
+migrations        versioned SQL migrations (embedded in the binaries)
+web               templates and static assets (embedded)
+```
+
+## Requirements
+
+- Go 1.25 or newer
+- PostgreSQL 14 or newer, installed and running on your machine
+
+## Setup
+
+1. Create a database user and database:
+
+   ```sh
+   psql -U postgres -c "CREATE ROLE studymate LOGIN PASSWORD 'studymate'"
+   psql -U postgres -c "CREATE DATABASE studymate OWNER studymate"
+   ```
+
+2. Create your local configuration:
+
+   ```sh
+   cp .env.example .env
+   ```
+
+   Edit `.env`:
+   - Set `DATABASE_URL`, for example
+     `postgres://studymate:studymate@localhost:5432/studymate?sslmode=disable`.
+   - Set `SESSION_SECRET` to a random value of at least 32 characters, for
+     example the output of `openssl rand -hex 32`. The server refuses the
+     placeholder value.
+
+   Real environment variables always take precedence over `.env`.
+
+3. Apply the migrations:
+
+   ```sh
+   go run ./cmd/migrate up
+   ```
+
+4. Start the server:
+
+   ```sh
+   go run ./cmd/server
+   ```
+
+   Open http://localhost:8080. The server refuses to start while migrations are
+   pending.
+
+## Migrations
+
+```sh
+go run ./cmd/migrate status   # list migrations and when they were applied
+go run ./cmd/migrate up       # apply all pending migrations
+go run ./cmd/migrate down     # roll back the most recent migration
+```
+
+Migrations are plain SQL files in `migrations/` named `NNNN_name.up.sql` and
+`NNNN_name.down.sql`. Each runs in its own transaction. Applied migrations are
+checksummed, so editing one after it has run is reported as an error. A
+PostgreSQL advisory lock prevents two migration runs at the same time.
+
+## Configuration
+
+All settings are environment variables. `.env.example` lists every one with
+its default value. Phase 1 requires only `DATABASE_URL` and `SESSION_SECRET`.
+
+The OpenAI, storage, chunking, retrieval and SMTP settings are already read
+and validated, but nothing uses them yet. Their features arrive in later
+phases.
+
+## Tests
+
+```sh
+go test ./...
+```
+
+The repository and migration integration tests need a real PostgreSQL
+database. The test helper drops and recreates the `public` schema, so the
+tests refuse to run unless the database name contains `test`:
+
+```sh
+psql -U postgres -c "CREATE DATABASE studymate_test OWNER studymate"
+STUDYMATE_TEST_DATABASE_URL="postgres://studymate:studymate@localhost:5432/studymate_test?sslmode=disable" \
+  go test -p 1 ./...
+```
+
+These tests are skipped when the variable is unset.
+
+## Security notes
+
+- Passwords are hashed with bcrypt (cost 12). Passwords over bcrypt's 72-byte
+  limit are rejected rather than silently truncated.
+- Session tokens are 256-bit random values, and only their SHA-256 hash is
+  stored. Session cookies are `HttpOnly` and `SameSite=Lax`, and `Secure` when
+  `APP_ENV=production`.
+- Login creates a fresh session and discards any existing one. Changing your
+  password signs out all other sessions. Expired sessions are rejected and
+  cleaned up by a background job.
+- Every POST request is protected by a signed double-submit CSRF token: an
+  HMAC of a random cookie, keyed from `SESSION_SECRET`. The CSRF cookie rotates
+  on login and logout.
+- Responses carry a Content-Security-Policy and other security headers.
+- Login failures return a generic message, and their timing does not reveal
+  whether an account exists.
