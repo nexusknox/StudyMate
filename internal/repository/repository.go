@@ -33,3 +33,11 @@ func uniqueViolation(err error) string {
 type scanner interface {
 	Scan(dest ...any) error
 }
+
+const pgForeignKeyViolation = "23503"
+
+// foreignKeyViolation reports whether err is a foreign-key violation.
+func foreignKeyViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == pgForeignKeyViolation
+}
