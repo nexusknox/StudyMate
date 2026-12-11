@@ -43,6 +43,10 @@ type MemoryStore struct {
 	nextID   int64
 	users    map[int64]*models.User
 	sessions map[int64]*models.Session
+
+	documents   map[int64]*models.Document
+	collections map[int64]*models.Collection
+	links       map[link]bool
 }
 
 func NewMemoryStore() *MemoryStore {
