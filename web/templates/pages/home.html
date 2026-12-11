@@ -1,0 +1,45 @@
+{{define "content"}}
+<section class="py-5 text-center">
+    <h1 class="display-5 fw-bold">Study smarter with your own materials</h1>
+    <p class="lead text-body-secondary col-lg-8 mx-auto">
+        StudyMate is an AI study partner that learns from the notes, slides and textbooks you upload.
+        Ask questions and get answers that cite your documents, turn chapters into flashcards and
+        practice quizzes, and see which topics need more revision.
+    </p>
+    <div class="d-flex flex-wrap gap-2 justify-content-center mt-4">
+        {{if .CurrentUser}}
+            <a href="/dashboard" class="btn btn-primary btn-lg px-4">Go to your dashboard</a>
+        {{else}}
+            <a href="/register" class="btn btn-primary btn-lg px-4">Create a free account</a>
+            <a href="/login" class="btn btn-outline-secondary btn-lg px-4">Log in</a>
+        {{end}}
+    </div>
+</section>
+
+<section class="row g-4 pb-4">
+    <div class="col-md-6 col-lg-3">
+        <div class="card h-100"><div class="card-body">
+            <h2 class="h6 text-primary text-uppercase small fw-bold">Upload</h2>
+            <p class="mb-0">Bring PDFs, Word documents, text and Markdown notes into one place.</p>
+        </div></div>
+    </div>
+    <div class="col-md-6 col-lg-3">
+        <div class="card h-100"><div class="card-body">
+            <h2 class="h6 text-primary text-uppercase small fw-bold">Ask</h2>
+            <p class="mb-0">Chat about a document or a whole course and get answers with page references.</p>
+        </div></div>
+    </div>
+    <div class="col-md-6 col-lg-3">
+        <div class="card h-100"><div class="card-body">
+            <h2 class="h6 text-primary text-uppercase small fw-bold">Practise</h2>
+            <p class="mb-0">Generate summaries, flashcards and quizzes from your own materials.</p>
+        </div></div>
+    </div>
+    <div class="col-md-6 col-lg-3">
+        <div class="card h-100"><div class="card-body">
+            <h2 class="h6 text-primary text-uppercase small fw-bold">Improve</h2>
+            <p class="mb-0">Track quiz results and focus your revision on the topics you miss most.</p>
+        </div></div>
+    </div>
+</section>
+{{end}}
