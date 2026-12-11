@@ -1,7 +1,9 @@
 package middleware_test
 
 import (
+	"bytes"
 	"context"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -225,5 +227,50 @@ func TestRecovererAndSecurityHeaders(t *testing.T) {
 		if rec.Header().Get(hdr) == "" {
 			t.Errorf("missing %s", hdr)
 		}
+	}
+}
+
+func multipartPost(t *testing.T, h http.Handler, cookie, token string, fileSize int) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	mw.WriteField(middleware.CSRFFormField, token)
+	fw, _ := mw.CreateFormFile("file", "notes.txt")
+	fw.Write(bytes.Repeat([]byte("a"), fileSize))
+	mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/upload", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	req.AddCookie(&http.Cookie{Name: middleware.CSRFCookieName, Value: cookie})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestCSRFMultipartUploads(t *testing.T) {
+	m, signer := newCSRF(t) // multipart limit 1 MiB
+	cookie, _ := signer.NewCookieValue()
+	token := signer.Token(cookie)
+	var gotFile bool
+	h := m.Protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The handler sees the form parsed by the middleware.
+		_, hdr, err := r.FormFile("file")
+		gotFile = err == nil && hdr.Size == 1000
+	}))
+
+	if rec := multipartPost(t, h, cookie, token, 1000); rec.Code != http.StatusOK || !gotFile {
+		t.Fatalf("valid upload: %d, file seen: %v", rec.Code, gotFile)
+	}
+	if rec := multipartPost(t, h, cookie, "", 1000); rec.Code != http.StatusForbidden {
+		t.Errorf("upload without token: %d", rec.Code)
+	}
+	// Without a too-large handler an oversize body is simply rejected.
+	if rec := multipartPost(t, h, cookie, token, 2<<20); rec.Code != http.StatusForbidden {
+		t.Errorf("oversize without handler: %d", rec.Code)
+	}
+	m.OnBodyTooLarge(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "too large", http.StatusRequestEntityTooLarge)
+	})
+	if rec := multipartPost(t, h, cookie, token, 2<<20); rec.Code != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversize: %d", rec.Code)
 	}
 }
