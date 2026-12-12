@@ -94,7 +94,24 @@ func run() error {
 	documents := repository.NewDocumentRepository(db)
 	collections := repository.NewCollectionRepository(db)
 	chunks := repository.NewChunkRepository(db)
-	documentSvc := service.NewDocumentService(documents, collections, chunks, files, cfg.Storage.MaxUploadBytes, logger)
+
+	// Document processing runs in background workers inside this process.
+	processor, err := service.NewProcessingService(repository.NewProcessingRepository(db), files,
+		service.ProcessingOptions{
+			ChunkSize:    cfg.Processing.ChunkSize,
+			ChunkOverlap: cfg.Processing.ChunkOverlap,
+			Timeout:      cfg.Processing.Timeout,
+			MaxAttempts:  cfg.Processing.MaxAttempts,
+			MaxPages:     cfg.Processing.MaxPages,
+			MaxChars:     cfg.Processing.MaxChars,
+		}, logger)
+	if err != nil {
+		return err
+	}
+	workers := jobs.NewProcessingWorkers(processor, cfg.Processing.Workers, cfg.Processing.PollInterval, logger)
+
+	documentSvc := service.NewDocumentService(documents, collections, chunks, files, cfg.Storage.MaxUploadBytes, logger,
+		service.WithQueueNotifier(workers.Notify))
 	collectionSvc := service.NewCollectionService(collections)
 
 	var h *handlers.Handlers
@@ -117,7 +134,9 @@ func run() error {
 
 	scheduler := jobs.NewScheduler(logger)
 	scheduler.Add(jobs.SessionCleanupTask(authSvc, cfg.Session.CleanupInterval, logger))
+	scheduler.Add(jobs.StaleDocumentRecoveryTask(processor, 5*time.Minute, workers.Notify))
 	scheduler.Start(ctx)
+	workers.Start(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.App.Addr(),
@@ -135,7 +154,7 @@ func run() error {
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("server starting", "addr", srv.Addr, "env", cfg.App.Env, "base_url", cfg.App.BaseURL,
-			"document_storage", files.Root())
+			"document_storage", files.Root(), "processing_workers", cfg.Processing.Workers)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -155,6 +174,8 @@ func run() error {
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
 	scheduler.Wait()
+	// Workers put any document they were processing back in the queue.
+	workers.Wait()
 	logger.Info("server stopped")
 	return nil
 }
