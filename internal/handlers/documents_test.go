@@ -83,7 +83,7 @@ func TestUploadViewDownloadDelete(t *testing.T) {
 
 	page := b.get(path)
 	if page.status != http.StatusOK || !strings.Contains(page.body, "Krebs Cycle") ||
-		!strings.Contains(page.body, "Waiting for processing") || !strings.Contains(page.body, "waiting to be processed") {
+		!strings.Contains(page.body, "Waiting for processing") || !strings.Contains(page.body, "extracted in the background") {
 		t.Fatalf("detail page: %d\n%s", page.status, page.body)
 	}
 	if list := b.get("/documents"); !strings.Contains(list.body, `href="`+path+`"`) {

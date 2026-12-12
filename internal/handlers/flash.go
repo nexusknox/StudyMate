@@ -14,14 +14,16 @@ var flashMessages = map[string]string{
 	"welcome":          "Welcome to StudyMate! Your account is ready.",
 	"logged_out":       "You have been logged out.",
 
-	"document_uploaded":  "Your document was uploaded. It is waiting to be processed.",
-	"document_renamed":   "The document was renamed.",
-	"document_deleted":   "The document was deleted.",
-	"collection_created": "The collection was created.",
-	"collection_updated": "The collection was updated.",
-	"collection_deleted": "The collection was deleted. Its documents were kept.",
-	"collection_added":   "The document was added to the collection.",
-	"collection_removed": "The document was removed from the collection.",
+	"document_uploaded":          "Your document was uploaded. Its text is being extracted in the background.",
+	"document_retry":             "The document was queued for processing again.",
+	"document_retry_unavailable": "Only documents whose processing failed can be retried.",
+	"document_renamed":           "The document was renamed.",
+	"document_deleted":           "The document was deleted.",
+	"collection_created":         "The collection was created.",
+	"collection_updated":         "The collection was updated.",
+	"collection_deleted":         "The collection was deleted. Its documents were kept.",
+	"collection_added":           "The document was added to the collection.",
+	"collection_removed":         "The document was removed from the collection.",
 }
 
 const flashCookieName = "studymate_flash"

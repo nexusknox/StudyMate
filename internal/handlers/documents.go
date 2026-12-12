@@ -23,6 +23,8 @@ type DocumentService interface {
 	Rename(ctx context.Context, userID, id int64, title string) error
 	Delete(ctx context.Context, userID, id int64) error
 	Open(ctx context.Context, userID, id int64) (*models.Document, storage.File, error)
+	Retry(ctx context.Context, userID, id int64) error
+	Text(ctx context.Context, userID, id int64, page int) (*service.TextPage, error)
 }
 
 // uploadOverhead allows for the multipart framing and the other form fields

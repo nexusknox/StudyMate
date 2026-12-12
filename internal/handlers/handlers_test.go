@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +34,10 @@ type app struct {
 	clock    *testutil.Clock
 	// storageDir is where uploaded files are written.
 	storageDir string
+	// processor runs queued document processing on demand.
+	processor *service.ProcessingService
+	// notified counts processing wake-ups requested by uploads and retries.
+	notified *atomic.Int32
 }
 
 // testMaxUpload is the per-file upload limit used by handler tests.
@@ -64,7 +69,15 @@ func newApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docSvc := service.NewDocumentService(store.Documents(), store.Collections(), store.Chunks(), files, testMaxUpload, logger)
+	notified := &atomic.Int32{}
+	docSvc := service.NewDocumentService(store.Documents(), store.Collections(), store.Chunks(), files, testMaxUpload, logger,
+		service.WithQueueNotifier(func() { notified.Add(1) }))
+	processor, err := service.NewProcessingService(store.Processing(), files, service.ProcessingOptions{
+		ChunkSize: 200, ChunkOverlap: 20, Timeout: 5 * time.Second, MaxAttempts: 2, MaxPages: 50, MaxChars: 100000,
+	}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
 	collectionSvc := service.NewCollectionService(store.Collections())
 
 	var h *handlers.Handlers
@@ -86,7 +99,8 @@ func newApp(t *testing.T) *app {
 	csrf.OnBodyTooLarge(h.BodyTooLarge)
 	srv := httptest.NewServer(h.Routes(web.Static()))
 	t.Cleanup(srv.Close)
-	return &app{server: srv, sessions: sessions, clock: clock, storageDir: storageDir}
+	return &app{server: srv, sessions: sessions, clock: clock, storageDir: storageDir,
+		processor: processor, notified: notified}
 }
 
 // browser is an HTTP client with a cookie jar that does not follow redirects.

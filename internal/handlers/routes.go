@@ -40,6 +40,9 @@ func (h *Handlers) Routes(static fs.FS) http.Handler {
 	handle("GET /documents/{id}/download", signedIn, h.DownloadDocument)
 	handle("POST /documents/{id}/rename", signedIn, h.RenameDocument)
 	handle("POST /documents/{id}/delete", signedIn, h.DeleteDocument)
+	handle("POST /documents/{id}/retry", signedIn, h.RetryDocument)
+	handle("GET /documents/{id}/text", signedIn, h.DocumentText)
+	handle("GET /documents/{id}/status", signedIn, h.DocumentStatus)
 	handle("POST /documents/{id}/collections", signedIn, h.AddDocumentToCollection)
 	handle("POST /documents/{id}/collections/{collectionID}/remove", signedIn, h.RemoveDocumentFromCollection)
 
