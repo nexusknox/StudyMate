@@ -1,0 +1,300 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nexusknox/studymate/internal/extract"
+	"github.com/nexusknox/studymate/internal/models"
+	"github.com/nexusknox/studymate/internal/service"
+	"github.com/nexusknox/studymate/internal/testutil"
+)
+
+type procFixture struct {
+	docs   *testutil.MemoryDocuments
+	queue  *testutil.MemoryProcessing
+	chunks *testutil.MemoryChunks
+	files  *testutil.MemoryFiles
+	upload *service.DocumentService
+	proc   *service.ProcessingService
+	clock  *testutil.Clock
+}
+
+func defaultProcOptions() service.ProcessingOptions {
+	return service.ProcessingOptions{ChunkSize: 50, ChunkOverlap: 10, Timeout: time.Second,
+		MaxAttempts: 3, MaxPages: 100, MaxChars: 10000}
+}
+
+func newProcFixture(t *testing.T, opts service.ProcessingOptions) *procFixture {
+	t.Helper()
+	store := testutil.NewMemoryStore()
+	files := testutil.NewMemoryFiles()
+	clock := testutil.NewClock(time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC))
+	queue := store.Processing()
+	proc, err := service.NewProcessingService(queue, files, opts, testutil.DiscardLogger(),
+		service.WithClock(clock.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &procFixture{
+		docs:   store.Documents(),
+		queue:  queue,
+		chunks: store.Chunks(),
+		files:  files,
+		upload: service.NewDocumentService(store.Documents(), store.Collections(), files, 1<<20, testutil.DiscardLogger()),
+		proc:   proc,
+		clock:  clock,
+	}
+}
+
+func (f *procFixture) add(t *testing.T, name, content string) *models.Document {
+	t.Helper()
+	d, err := f.upload.Upload(context.Background(), 1, upload(name, []byte(content)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func (f *procFixture) get(t *testing.T, id int64) *models.Document {
+	t.Helper()
+	d, err := f.docs.GetForUser(context.Background(), 1, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func (f *procFixture) next(t *testing.T, want service.Outcome) {
+	t.Helper()
+	got, err := f.proc.ProcessNext(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("outcome = %d, want %d", got, want)
+	}
+}
+
+const studyText = "# Photosynthesis\n\nPlants convert light energy into chemical energy. " +
+	"This happens in the chloroplasts.\n\n## Light reactions\n\nWater is split and oxygen is released."
+
+func TestProcessNextIdle(t *testing.T) {
+	f := newProcFixture(t, defaultProcOptions())
+	f.next(t, service.OutcomeIdle)
+}
+
+func TestProcessNextSuccess(t *testing.T) {
+	f := newProcFixture(t, defaultProcOptions())
+	d := f.add(t, "bio.md", studyText)
+
+	f.next(t, service.OutcomeDone)
+	got := f.get(t, d.ID)
+	if got.Status != models.StatusReady || got.StatusMessage != "" || got.ProcessingAttempts != 1 ||
+		got.ChunkCount == 0 || got.CharCount == 0 || got.PageCount != 0 || got.ProcessedAt == nil {
+		t.Fatalf("document: %+v", got)
+	}
+	chunks, _ := f.chunks.ListForDocument(context.Background(), 1, d.ID, 0, 100)
+	if len(chunks) != got.ChunkCount || len(chunks) < 2 {
+		t.Fatalf("chunks: %d (count %d)", len(chunks), got.ChunkCount)
+	}
+	if chunks[0].Section != "Photosynthesis" || chunks[len(chunks)-1].Section != "Photosynthesis > Light reactions" {
+		t.Errorf("sections: %q ... %q", chunks[0].Section, chunks[len(chunks)-1].Section)
+	}
+	for i, c := range chunks {
+		if c.Index != i || c.DocumentID != d.ID || c.UserID != 1 || len([]rune(c.Content)) > 50 {
+			t.Errorf("chunk %d: %+v", i, c)
+		}
+	}
+	f.next(t, service.OutcomeIdle)
+}
+
+func TestProcessNextPermanentFailuresAndRetry(t *testing.T) {
+	ctx := context.Background()
+	f := newProcFixture(t, defaultProcOptions())
+
+	broken := f.add(t, "slides.pdf", "%PDF-1.4\n1 0 obj\n")
+	f.next(t, service.OutcomeDone)
+	got := f.get(t, broken.ID)
+	if got.Status != models.StatusFailed || !strings.Contains(got.StatusMessage, "could not be read") {
+		t.Fatalf("broken PDF: %+v", got)
+	}
+
+	blank := f.add(t, "blank.txt", "   \n\n  ")
+	f.next(t, service.OutcomeDone)
+	if got := f.get(t, blank.ID); got.Status != models.StatusFailed || !strings.Contains(got.StatusMessage, "No text") {
+		t.Fatalf("blank text: %+v", got)
+	}
+
+	corrupt := f.add(t, "notes.txt", "original text")
+	f.files.Put(corrupt.StorageKey, []byte("tampered text"))
+	f.next(t, service.OutcomeDone)
+	if got := f.get(t, corrupt.ID); got.Status != models.StatusFailed || !strings.Contains(got.StatusMessage, "does not match") {
+		t.Fatalf("checksum: %+v", got)
+	}
+
+	missing := f.add(t, "gone.txt", "text")
+	f.files.Delete(ctx, missing.StorageKey)
+	f.next(t, service.OutcomeDone)
+	if got := f.get(t, missing.ID); got.Status != models.StatusFailed || !strings.Contains(got.StatusMessage, "missing") {
+		t.Fatalf("missing file: %+v", got)
+	}
+
+	// Retrying after fixing the file succeeds.
+	f.files.Put(corrupt.StorageKey, []byte("original text"))
+	if err := f.docs.RetryForUser(ctx, 1, corrupt.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.next(t, service.OutcomeDone)
+	if got := f.get(t, corrupt.ID); got.Status != models.StatusReady || got.ProcessingAttempts != 1 || got.StatusMessage != "" {
+		t.Fatalf("after retry: %+v", got)
+	}
+}
+
+func TestProcessNextTransientErrorsRetryThenFail(t *testing.T) {
+	f := newProcFixture(t, defaultProcOptions())
+	d := f.add(t, "notes.txt", "Some notes to keep.")
+	f.queue.FailComplete = testutil.ErrInjected
+
+	for attempt := 1; attempt < 3; attempt++ {
+		f.next(t, service.OutcomeRetry)
+		got := f.get(t, d.ID)
+		if got.Status != models.StatusPending || got.ProcessingAttempts != attempt || !strings.Contains(got.StatusMessage, "retried") {
+			t.Fatalf("attempt %d: %+v", attempt, got)
+		}
+	}
+	f.next(t, service.OutcomeDone)
+	got := f.get(t, d.ID)
+	if got.Status != models.StatusFailed || !strings.Contains(got.StatusMessage, "3 times") {
+		t.Fatalf("after max attempts: %+v", got)
+	}
+
+	// The queue itself failing is reported to the caller.
+	f.queue.FailClaim = testutil.ErrInjected
+	if _, err := f.proc.ProcessNext(context.Background()); !errors.Is(err, testutil.ErrInjected) {
+		t.Errorf("claim error: %v", err)
+	}
+}
+
+func TestProcessNextTimeoutStopsHungExtractor(t *testing.T) {
+	opts := defaultProcOptions()
+	opts.Timeout = 50 * time.Millisecond
+	f := newProcFixture(t, opts)
+	release := make(chan struct{})
+	defer close(release)
+	// An extractor that ignores its context entirely.
+	f.proc.SetExtractor(func(context.Context, string, []byte, extract.Limits) (*extract.Result, error) {
+		<-release
+		return nil, errors.New("unreachable")
+	})
+	d := f.add(t, "notes.txt", "text")
+
+	start := time.Now()
+	f.next(t, service.OutcomeDone)
+	if time.Since(start) > 2*time.Second {
+		t.Fatal("worker was held past the timeout")
+	}
+	if got := f.get(t, d.ID); got.Status != models.StatusFailed || !strings.Contains(got.StatusMessage, "longer than") {
+		t.Fatalf("timed out: %+v", got)
+	}
+}
+
+func TestProcessNextRecoversExtractorPanic(t *testing.T) {
+	f := newProcFixture(t, defaultProcOptions())
+	f.proc.SetExtractor(func(context.Context, string, []byte, extract.Limits) (*extract.Result, error) {
+		panic("parser bug")
+	})
+	d := f.add(t, "notes.txt", "text")
+	f.next(t, service.OutcomeDone)
+	if got := f.get(t, d.ID); got.Status != models.StatusFailed || !strings.Contains(got.StatusMessage, "could not be read") {
+		t.Fatalf("panic: %+v", got)
+	}
+}
+
+func TestProcessNextShutdownRequeues(t *testing.T) {
+	f := newProcFixture(t, defaultProcOptions())
+	ctx, cancel := context.WithCancel(context.Background())
+	f.proc.SetExtractor(func(ctx context.Context, _ string, _ []byte, _ extract.Limits) (*extract.Result, error) {
+		cancel() // the server is stopping
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	d := f.add(t, "notes.txt", "text")
+	outcome, err := f.proc.ProcessNext(ctx)
+	if err != nil || outcome != service.OutcomeRetry {
+		t.Fatalf("outcome %d, err %v", outcome, err)
+	}
+	if got := f.get(t, d.ID); got.Status != models.StatusPending || got.StatusMessage != "" {
+		t.Fatalf("after shutdown: %+v", got)
+	}
+}
+
+func TestProcessNextDiscardsResultForDeletedDocument(t *testing.T) {
+	f := newProcFixture(t, defaultProcOptions())
+	var d *models.Document
+	f.proc.SetExtractor(func(ctx context.Context, ft string, data []byte, lim extract.Limits) (*extract.Result, error) {
+		f.docs.DeleteForUser(ctx, 1, d.ID) // user deletes it mid-run
+		return extract.Extract(ctx, ft, data, lim)
+	})
+	d = f.add(t, "notes.txt", "text")
+	f.next(t, service.OutcomeDone)
+	if _, err := f.docs.GetForUser(context.Background(), 1, d.ID); !errors.Is(err, models.ErrNotFound) {
+		t.Error("deleted document came back")
+	}
+	if chunks, _ := f.chunks.ListForDocument(context.Background(), 1, d.ID, 0, 10); len(chunks) != 0 {
+		t.Error("chunks stored for a deleted document")
+	}
+}
+
+func TestProcessNextTruncationNotice(t *testing.T) {
+	opts := defaultProcOptions()
+	opts.MaxChars = 60
+	f := newProcFixture(t, opts)
+	d := f.add(t, "long.txt", strings.Repeat("Mitochondria make energy. ", 20))
+	f.next(t, service.OutcomeDone)
+	got := f.get(t, d.ID)
+	if got.Status != models.StatusReady || got.CharCount > 60 || !strings.Contains(got.StatusMessage, "first 60 characters") {
+		t.Fatalf("truncated: %+v", got)
+	}
+}
+
+func TestRecoverStale(t *testing.T) {
+	ctx := context.Background()
+	f := newProcFixture(t, defaultProcOptions())
+	d := f.add(t, "notes.txt", "text")
+	if _, err := f.queue.ClaimNext(ctx, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, _ := f.proc.RecoverStale(ctx); n != 0 {
+		t.Fatalf("fresh claim recovered: %d", n)
+	}
+	f.clock.Advance(f.proc.StaleAfter() + time.Second)
+	if n, err := f.proc.RecoverStale(ctx); err != nil || n != 1 {
+		t.Fatalf("recovered %d, %v", n, err)
+	}
+	if got := f.get(t, d.ID); got.Status != models.StatusPending {
+		t.Fatalf("after recovery: %+v", got)
+	}
+	f.next(t, service.OutcomeDone)
+	if got := f.get(t, d.ID); got.Status != models.StatusReady {
+		t.Fatalf("processed after recovery: %+v", got)
+	}
+}
+
+func TestNewProcessingServiceValidatesOptions(t *testing.T) {
+	store := testutil.NewMemoryStore()
+	for _, o := range []service.ProcessingOptions{
+		{ChunkSize: 0, Timeout: time.Second, MaxAttempts: 1},
+		{ChunkSize: 10, ChunkOverlap: 10, Timeout: time.Second, MaxAttempts: 1},
+		{ChunkSize: 10, Timeout: 0, MaxAttempts: 1},
+		{ChunkSize: 10, Timeout: time.Second, MaxAttempts: 0},
+	} {
+		if _, err := service.NewProcessingService(store.Processing(), testutil.NewMemoryFiles(), o, testutil.DiscardLogger()); err == nil {
+			t.Errorf("%+v accepted", o)
+		}
+	}
+}

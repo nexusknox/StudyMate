@@ -47,6 +47,7 @@ type MemoryStore struct {
 	documents   map[int64]*models.Document
 	collections map[int64]*models.Collection
 	links       map[link]bool
+	chunks      map[int64][]models.DocumentChunk
 }
 
 func NewMemoryStore() *MemoryStore {

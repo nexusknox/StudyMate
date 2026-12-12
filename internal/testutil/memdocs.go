@@ -24,6 +24,9 @@ func (m *MemoryStore) init() {
 		m.collections = map[int64]*models.Collection{}
 		m.links = map[link]bool{}
 	}
+	if m.chunks == nil {
+		m.chunks = map[int64][]models.DocumentChunk{}
+	}
 }
 
 // Documents returns the document store view.
@@ -124,6 +127,7 @@ func (s *MemoryDocuments) DeleteForUser(_ context.Context, userID, id int64) (*m
 		return nil, models.ErrNotFound
 	}
 	delete(s.m.documents, id)
+	delete(s.m.chunks, id)
 	for l := range s.m.links {
 		if l.documentID == id {
 			delete(s.m.links, l)
@@ -343,6 +347,13 @@ func (f *MemoryFiles) Get(key string) ([]byte, bool) {
 	defer f.mu.Unlock()
 	data, ok := f.files[key]
 	return data, ok
+}
+
+// Put replaces the stored bytes for key (e.g. to simulate corruption).
+func (f *MemoryFiles) Put(key string, data []byte) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.files[key] = data
 }
 
 // Count returns the number of stored files.
