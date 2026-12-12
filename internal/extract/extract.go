@@ -70,8 +70,9 @@ var (
 type extractor func(ctx context.Context, data []byte, lim Limits) (blocks []Block, pages int, truncated bool, err error)
 
 var extractors = map[string]extractor{
-	"txt": extractText,
-	"md":  extractMarkdown,
+	"docx": extractDOCX,
+	"txt":  extractText,
+	"md":   extractMarkdown,
 }
 
 // Extract reads the text of a document of the given file type ("pdf",
