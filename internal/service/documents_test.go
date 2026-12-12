@@ -27,7 +27,7 @@ func newDocFixture() *docFixture {
 	docs, cols := store.Documents(), store.Collections()
 	files := testutil.NewMemoryFiles()
 	return &docFixture{
-		svc:         service.NewDocumentService(docs, cols, files, maxUpload, testutil.DiscardLogger()),
+		svc:         service.NewDocumentService(docs, cols, store.Chunks(), files, maxUpload, testutil.DiscardLogger()),
 		collections: service.NewCollectionService(cols),
 		docs:        docs,
 		files:       files,

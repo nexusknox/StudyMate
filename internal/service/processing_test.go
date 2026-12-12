@@ -44,7 +44,7 @@ func newProcFixture(t *testing.T, opts service.ProcessingOptions) *procFixture {
 		queue:  queue,
 		chunks: store.Chunks(),
 		files:  files,
-		upload: service.NewDocumentService(store.Documents(), store.Collections(), files, 1<<20, testutil.DiscardLogger()),
+		upload: service.NewDocumentService(store.Documents(), store.Collections(), store.Chunks(), files, 1<<20, testutil.DiscardLogger()),
 		proc:   proc,
 		clock:  clock,
 	}
@@ -296,5 +296,55 @@ func TestNewProcessingServiceValidatesOptions(t *testing.T) {
 		if _, err := service.NewProcessingService(store.Processing(), testutil.NewMemoryFiles(), o, testutil.DiscardLogger()); err == nil {
 			t.Errorf("%+v accepted", o)
 		}
+	}
+}
+
+func TestDocumentServiceRetryTextAndNotify(t *testing.T) {
+	ctx := context.Background()
+	store := testutil.NewMemoryStore()
+	files := testutil.NewMemoryFiles()
+	var notified int
+	docs := service.NewDocumentService(store.Documents(), store.Collections(), store.Chunks(), files, 1<<20,
+		testutil.DiscardLogger(), service.WithQueueNotifier(func() { notified++ }))
+	queue := store.Processing()
+	proc, _ := service.NewProcessingService(queue, files, service.ProcessingOptions{ChunkSize: 20, ChunkOverlap: 0,
+		Timeout: time.Second, MaxAttempts: 1, MaxChars: 100000}, testutil.DiscardLogger())
+
+	d, err := docs.Upload(ctx, 1, upload("notes.txt", []byte(strings.Repeat("Cells divide often. ", 30))))
+	if err != nil || notified != 1 {
+		t.Fatalf("upload: %v, notified %d", err, notified)
+	}
+
+	// Only failed documents can be retried; pending is a no-op.
+	if err := docs.Retry(ctx, 1, d.ID); err != nil {
+		t.Errorf("retry pending: %v", err)
+	}
+	if err := docs.Retry(ctx, 2, d.ID); !errors.Is(err, models.ErrNotFound) {
+		t.Errorf("retry by another user: %v", err)
+	}
+	if tp, err := docs.Text(ctx, 1, d.ID, 1); err != nil || tp.Pages != 0 || len(tp.Chunks) != 0 {
+		t.Fatalf("text before processing: %+v %v", tp, err)
+	}
+
+	proc.ProcessNext(ctx)
+	if err := docs.Retry(ctx, 1, d.ID); !errors.Is(err, models.ErrInvalidState) {
+		t.Errorf("retry ready document: %v", err)
+	}
+	tp, err := docs.Text(ctx, 1, d.ID, 1)
+	if err != nil || tp.Pages < 2 || len(tp.Chunks) != service.ChunksPerPage || tp.Chunks[0].Index != 0 {
+		t.Fatalf("text page 1: pages %d chunks %d err %v", tp.Pages, len(tp.Chunks), err)
+	}
+	last, _ := docs.Text(ctx, 1, d.ID, 999)
+	if last.Page != last.Pages || last.Chunks[0].Index != (last.Pages-1)*service.ChunksPerPage {
+		t.Errorf("clamped page: %d of %d", last.Page, last.Pages)
+	}
+	if _, err := docs.Text(ctx, 2, d.ID, 1); !errors.Is(err, models.ErrNotFound) {
+		t.Errorf("another user's text: %v", err)
+	}
+
+	store.Documents().SetStatus(d.ID, models.StatusFailed, "boom")
+	before := notified
+	if err := docs.Retry(ctx, 1, d.ID); err != nil || notified != before+1 {
+		t.Fatalf("retry failed document: %v (notified %d)", err, notified-before)
 	}
 }

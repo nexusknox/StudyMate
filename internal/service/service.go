@@ -62,12 +62,19 @@ type SessionStore interface {
 type Option func(*options)
 
 type options struct {
-	now func() time.Time
+	now    func() time.Time
+	notify func()
 }
 
 // WithClock overrides the time source (used by tests for expiry).
 func WithClock(now func() time.Time) Option {
 	return func(o *options) { o.now = now }
+}
+
+// WithQueueNotifier sets a function called whenever a document is queued
+// for processing, so background workers can start at once.
+func WithQueueNotifier(fn func()) Option {
+	return func(o *options) { o.notify = fn }
 }
 
 func applyOptions(opts []Option) options {

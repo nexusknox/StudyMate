@@ -22,11 +22,19 @@ type DocumentStore interface {
 	ListForUser(ctx context.Context, userID int64, f models.DocumentFilter) ([]models.Document, error)
 	UpdateTitle(ctx context.Context, userID, id int64, title string) error
 	DeleteForUser(ctx context.Context, userID, id int64) (*models.Document, error)
+	RetryForUser(ctx context.Context, userID, id int64) error
+}
+
+// ChunkStore reads a user's document chunks.
+type ChunkStore interface {
+	ListForDocument(ctx context.Context, userID, documentID int64, offset, limit int) ([]models.DocumentChunk, error)
 }
 
 // Document field limits.
 const (
 	MaxTitleLength = 200
+	// ChunksPerPage is the page size of the extracted text view.
+	ChunksPerPage = 20
 )
 
 // DocumentService manages uploaded documents: validation, storage on disk
@@ -34,15 +42,22 @@ const (
 type DocumentService struct {
 	docs           DocumentStore
 	collections    CollectionStore
+	chunks         ChunkStore
 	files          storage.Store
 	maxUploadBytes int64
 	logger         *slog.Logger
+	notify         func()
 }
 
-func NewDocumentService(docs DocumentStore, collections CollectionStore, files storage.Store,
-	maxUploadBytes int64, logger *slog.Logger) *DocumentService {
-	return &DocumentService{docs: docs, collections: collections, files: files,
-		maxUploadBytes: maxUploadBytes, logger: logger}
+func NewDocumentService(docs DocumentStore, collections CollectionStore, chunks ChunkStore, files storage.Store,
+	maxUploadBytes int64, logger *slog.Logger, opts ...Option) *DocumentService {
+	o := applyOptions(opts)
+	notify := o.notify
+	if notify == nil {
+		notify = func() {}
+	}
+	return &DocumentService{docs: docs, collections: collections, chunks: chunks, files: files,
+		maxUploadBytes: maxUploadBytes, logger: logger, notify: notify}
 }
 
 // MaxUploadBytes is the configured per-file limit.
@@ -140,6 +155,7 @@ func (s *DocumentService) Upload(ctx context.Context, userID int64, in UploadInp
 	}
 	s.logger.InfoContext(ctx, "document uploaded", "user_id", userID, "document_id", d.ID,
 		"file_type", d.FileType, "size_bytes", d.SizeBytes)
+	s.notify()
 	return d, nil
 }
 
@@ -196,6 +212,45 @@ func (s *DocumentService) Delete(ctx context.Context, userID, id int64) error {
 	s.removeFile(ctx, d.StorageKey)
 	s.logger.InfoContext(ctx, "document deleted", "user_id", userID, "document_id", id)
 	return nil
+}
+
+// Retry queues a document whose processing failed for another attempt. It
+// returns models.ErrInvalidState if the document has not failed.
+func (s *DocumentService) Retry(ctx context.Context, userID, id int64) error {
+	if err := s.docs.RetryForUser(ctx, userID, id); err != nil {
+		return err
+	}
+	s.logger.InfoContext(ctx, "document processing retry requested", "user_id", userID, "document_id", id)
+	s.notify()
+	return nil
+}
+
+// TextPage is one page of a document's extracted text.
+type TextPage struct {
+	Document *models.Document
+	Chunks   []models.DocumentChunk
+	// Page is 1-based; Pages is the total number of pages (0 if none).
+	Page, Pages int
+}
+
+// Text returns a page of the document's chunks. Pages out of range are
+// clamped.
+func (s *DocumentService) Text(ctx context.Context, userID, id int64, page int) (*TextPage, error) {
+	d, err := s.docs.GetForUser(ctx, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	pages := (d.ChunkCount + ChunksPerPage - 1) / ChunksPerPage
+	page = max(1, min(page, pages))
+	tp := &TextPage{Document: d, Page: page, Pages: pages}
+	if pages == 0 {
+		return tp, nil
+	}
+	tp.Chunks, err = s.chunks.ListForDocument(ctx, userID, id, (page-1)*ChunksPerPage, ChunksPerPage)
+	if err != nil {
+		return nil, err
+	}
+	return tp, nil
 }
 
 // Open returns the document and its file for download. The caller must

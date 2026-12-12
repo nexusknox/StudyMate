@@ -64,7 +64,7 @@ func newApp(t *testing.T) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	docSvc := service.NewDocumentService(store.Documents(), store.Collections(), files, testMaxUpload, logger)
+	docSvc := service.NewDocumentService(store.Documents(), store.Collections(), store.Chunks(), files, testMaxUpload, logger)
 	collectionSvc := service.NewCollectionService(store.Collections())
 
 	var h *handlers.Handlers

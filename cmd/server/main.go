@@ -93,7 +93,8 @@ func run() error {
 	}
 	documents := repository.NewDocumentRepository(db)
 	collections := repository.NewCollectionRepository(db)
-	documentSvc := service.NewDocumentService(documents, collections, files, cfg.Storage.MaxUploadBytes, logger)
+	chunks := repository.NewChunkRepository(db)
+	documentSvc := service.NewDocumentService(documents, collections, chunks, files, cfg.Storage.MaxUploadBytes, logger)
 	collectionSvc := service.NewCollectionService(collections)
 
 	var h *handlers.Handlers
