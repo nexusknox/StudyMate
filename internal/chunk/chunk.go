@@ -3,10 +3,11 @@
 //
 // Sizes are measured in characters (Unicode code points), which is simple,
 // deterministic and independent of any tokenizer. Chunks end at the best
-// natural boundary found in the second half of the size window: a
-// paragraph break, then the end of a sentence, then a line break, then any
-// whitespace. Only text without any of those (such as long runs of CJK
-// characters) is cut at exactly Size characters.
+// natural boundary found in the second half of the size window: the start
+// of a segment (page or section), a paragraph break, then the end of a
+// sentence, then a line break, then any whitespace. Only text without any
+// of those (such as long runs of CJK characters) is cut at exactly Size
+// characters.
 //
 // The same input and options always produce the same chunks.
 package chunk
@@ -87,8 +88,17 @@ func Split(segments []Segment, opt Options) ([]Chunk, error) {
 	start := skipSpace(text, 0, n)
 	for start < n {
 		end := n
-		if start+opt.Size < n {
-			end = breakPoint(text, start, start+opt.Size)
+		newSection := false
+		if limit := start + opt.Size; limit < n {
+			// A segment boundary (page or section start) in the second half
+			// of the window is the best place to cut: headings then open
+			// their chunk instead of trailing the previous one.
+			if i, ok := lastBoundary(spans, start+opt.Size/2, limit); ok {
+				end = spans[i].start
+				newSection = segments[spans[i].seg].Section != segments[spans[i-1].seg].Section
+			} else {
+				end = breakPoint(text, start, limit)
+			}
 		}
 		contentEnd := end
 		for contentEnd > start && unicode.IsSpace(text[contentEnd-1]) {
@@ -100,10 +110,25 @@ func Split(segments []Segment, opt Options) ([]Chunk, error) {
 		if end >= n {
 			break
 		}
-		next := overlapStart(text, start, end, opt.Overlap)
+		next := end
+		if !newSection {
+			// Overlap repeats context, but never across a section change:
+			// it would put the previous section's text under the new one.
+			next = overlapStart(text, start, end, opt.Overlap)
+		}
 		start = skipSpace(text, next, n)
 	}
 	return chunks, nil
+}
+
+// lastBoundary returns the index of the last span (other than the first)
+// that starts in (after, limit].
+func lastBoundary(spans []span, after, limit int) (int, bool) {
+	i := sort.Search(len(spans), func(i int) bool { return spans[i].start > limit }) - 1
+	if i >= 1 && spans[i].start > after {
+		return i, true
+	}
+	return 0, false
 }
 
 // breakPoint picks where a chunk starting at start should end, at most at

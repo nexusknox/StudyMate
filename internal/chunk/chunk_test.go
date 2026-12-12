@@ -225,3 +225,34 @@ func TestSplitDefaultSizesOnLongText(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitStartsChunksAtSegmentBoundaries(t *testing.T) {
+	body := strings.Repeat("Cells are the basic units of life. ", 3)
+	segs := []Segment{
+		{Section: "Cells", Text: "Cells\n\n" + body},
+		{Section: "Cells > Organelles", Text: "Organelles\n\nMitochondria produce ATP."},
+	}
+	chunks := split(t, segs, 150, 40)
+	if len(chunks) != 2 {
+		t.Fatalf("got %d chunks: %+v", len(chunks), chunks)
+	}
+	if strings.Contains(chunks[0].Text, "Organelles") {
+		t.Errorf("heading trails the previous chunk: %q", chunks[0].Text)
+	}
+	if !strings.HasPrefix(chunks[1].Text, "Organelles") || chunks[1].Section != "Cells > Organelles" {
+		t.Errorf("new section chunk: %+v", chunks[1])
+	}
+
+	// Page boundaries within one section still overlap for continuity.
+	pages := []Segment{
+		{Page: 1, Text: strings.Repeat("alpha beta gamma ", 6)},
+		{Page: 2, Text: strings.Repeat("delta epsilon ", 6)},
+	}
+	chunks = split(t, pages, 120, 30)
+	if len(chunks) != 2 || chunks[1].CharStart >= chunks[0].CharEnd || chunks[1].PageStart != 1 || chunks[1].PageEnd != 2 {
+		t.Errorf("page boundary: %+v", chunks)
+	}
+	if chunks[0].PageEnd != 1 {
+		t.Errorf("first chunk should end on page 1: %+v", chunks[0])
+	}
+}
