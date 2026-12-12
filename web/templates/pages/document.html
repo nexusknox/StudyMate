@@ -28,15 +28,47 @@
                     <dd class="col-sm-8">{{filesize $doc.SizeBytes}}</dd>
                     <dt class="col-sm-4 text-body-secondary fw-normal">Uploaded</dt>
                     <dd class="col-sm-8">{{datetime $doc.CreatedAt}}</dd>
-                    <dt class="col-sm-4 text-body-secondary fw-normal">Processing</dt>
-                    <dd class="col-sm-8">
-                        {{$doc.Status.Label}}
-                        {{if eq $doc.Status "pending"}}<div class="text-body-secondary">Text extraction will run once document processing is available.</div>{{end}}
-                        {{with $doc.StatusMessage}}<div class="text-body-secondary">{{.}}</div>{{end}}
-                    </dd>
                     <dt class="col-sm-4 text-body-secondary fw-normal">SHA-256</dt>
                     <dd class="col-sm-8 font-monospace text-break mb-0">{{$doc.ChecksumSHA256}}</dd>
                 </dl>
+            </div>
+        </section>
+
+        <section class="card mb-4" aria-labelledby="processingHeading"
+                 {{if or (eq $doc.Status "pending") (eq $doc.Status "processing")}}data-status-url="/documents/{{$doc.ID}}/status" data-status="{{$doc.Status}}"{{end}}>
+            <div class="card-body">
+                <h2 class="h5 mb-3" id="processingHeading">Text extraction</h2>
+                {{if eq $doc.Status "ready"}}
+                    <dl class="row small mb-3">
+                        {{if $doc.PageCount}}
+                            <dt class="col-sm-4 text-body-secondary fw-normal">Pages</dt>
+                            <dd class="col-sm-8">{{$doc.PageCount}}</dd>
+                        {{end}}
+                        <dt class="col-sm-4 text-body-secondary fw-normal">Characters</dt>
+                        <dd class="col-sm-8">{{$doc.CharCount}}</dd>
+                        <dt class="col-sm-4 text-body-secondary fw-normal">Chunks</dt>
+                        <dd class="col-sm-8">{{$doc.ChunkCount}}</dd>
+                        <dt class="col-sm-4 text-body-secondary fw-normal">Processed</dt>
+                        <dd class="col-sm-8 mb-0">{{datetime $doc.ProcessedAt}}</dd>
+                    </dl>
+                    {{with $doc.StatusMessage}}<div class="alert alert-warning small py-2">{{.}}</div>{{end}}
+                    <a class="btn btn-outline-primary" href="/documents/{{$doc.ID}}/text">View extracted text</a>
+                {{else if eq $doc.Status "failed"}}
+                    <div class="alert alert-danger small" role="alert">
+                        {{if $doc.StatusMessage}}{{$doc.StatusMessage}}{{else}}Processing failed.{{end}}
+                    </div>
+                    <form method="post" action="/documents/{{$doc.ID}}/retry">
+                        {{template "csrf" .}}
+                        <button class="btn btn-primary" type="submit">Retry processing</button>
+                    </form>
+                {{else}}
+                    <p class="mb-1 d-flex align-items-center gap-2">
+                        <span class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span>
+                        <span>{{if eq $doc.Status "processing"}}Extracting text…{{else}}Waiting for processing…{{end}}</span>
+                    </p>
+                    {{with $doc.StatusMessage}}<p class="small text-body-secondary mb-1">{{.}}</p>{{end}}
+                    <p class="small text-body-secondary mb-0" data-status-note>This page updates automatically when processing finishes.</p>
+                {{end}}
             </div>
         </section>
 

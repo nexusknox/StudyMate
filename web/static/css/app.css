@@ -28,3 +28,9 @@ body {
     border: 1px dashed var(--sm-border);
     border-radius: 0.75rem;
 }
+
+/* Extracted text keeps its line breaks. */
+.chunk-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

@@ -1,0 +1,64 @@
+{{define "content"}}
+{{$doc := .Data.Document}}
+<nav aria-label="breadcrumb">
+    <ol class="breadcrumb small">
+        <li class="breadcrumb-item"><a href="/documents">My documents</a></li>
+        <li class="breadcrumb-item"><a href="/documents/{{$doc.ID}}" class="text-break">{{$doc.Title}}</a></li>
+        <li class="breadcrumb-item active" aria-current="page">Extracted text</li>
+    </ol>
+</nav>
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+    <div>
+        <h1 class="h3 mb-1 text-break">{{$doc.Title}}</h1>
+        <p class="text-body-secondary small mb-0">
+            {{template "statusBadge" $doc.Status}}
+            {{if $doc.PageCount}}{{$doc.PageCount}} pages ·{{end}}
+            {{$doc.CharCount}} characters · {{$doc.ChunkCount}} chunks
+        </p>
+    </div>
+    <a class="btn btn-outline-secondary" href="/documents/{{$doc.ID}}">Back to document</a>
+</div>
+{{with $doc.StatusMessage}}{{if eq $doc.Status "ready"}}<div class="alert alert-warning small">{{.}}</div>{{end}}{{end}}
+
+{{if .Data.Chunks}}
+    <p class="small text-body-secondary">
+        The text is split into overlapping chunks. StudyMate's answers will cite these chunks and their pages.
+    </p>
+    {{range .Data.Chunks}}
+        <article class="card mb-3" aria-label="Chunk {{.Index}}">
+            <div class="card-header small d-flex flex-wrap gap-2 bg-white">
+                <span class="fw-semibold">Chunk {{.Index}}</span>
+                {{if .PageStart}}<span class="text-body-secondary">{{if eq .PageStart .PageEnd}}Page {{.PageStart}}{{else}}Pages {{.PageStart}}–{{.PageEnd}}{{end}}</span>{{end}}
+                {{with .Section}}<span class="text-body-secondary text-break">{{.}}</span>{{end}}
+            </div>
+            <div class="card-body">
+                <p class="chunk-text mb-0">{{.Content}}</p>
+            </div>
+        </article>
+    {{end}}
+    {{if gt .Data.Pages 1}}
+        <nav aria-label="Chunk pages">
+            <ul class="pagination justify-content-center">
+                <li class="page-item{{if not .Data.Prev}} disabled{{end}}">
+                    <a class="page-link" href="{{if .Data.Prev}}/documents/{{$doc.ID}}/text?page={{.Data.Prev}}{{else}}#{{end}}">Previous</a>
+                </li>
+                <li class="page-item disabled"><span class="page-link">Page {{.Data.Page}} of {{.Data.Pages}}</span></li>
+                <li class="page-item{{if not .Data.Next}} disabled{{end}}">
+                    <a class="page-link" href="{{if .Data.Next}}/documents/{{$doc.ID}}/text?page={{.Data.Next}}{{else}}#{{end}}">Next</a>
+                </li>
+            </ul>
+        </nav>
+    {{end}}
+{{else}}
+    <div class="empty-state text-center p-5 bg-white">
+        {{if eq $doc.Status "failed"}}
+            <p class="mb-2">Text extraction failed for this document.</p>
+        {{else if eq $doc.Status "ready"}}
+            <p class="mb-2">This document has no extracted text.</p>
+        {{else}}
+            <p class="mb-2">The text has not been extracted yet.</p>
+        {{end}}
+        <a href="/documents/{{$doc.ID}}">Back to the document</a>
+    </div>
+{{end}}
+{{end}}
