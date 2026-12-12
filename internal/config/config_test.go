@@ -37,6 +37,32 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Processing.ChunkSize != 1000 || cfg.Processing.ChunkOverlap != 150 || cfg.Retrieval.TopK != 5 {
 		t.Errorf("processing/retrieval defaults: %+v %+v", cfg.Processing, cfg.Retrieval)
 	}
+	p := cfg.Processing
+	if p.Workers != 2 || p.PollInterval != 10*time.Second || p.Timeout != 2*time.Minute ||
+		p.MaxAttempts != 3 || p.MaxPages != 2000 || p.MaxChars != 5_000_000 {
+		t.Errorf("processing worker defaults: %+v", p)
+	}
+}
+
+func TestLoadInvalidProcessingValues(t *testing.T) {
+	env := validEnv()
+	env["PROCESSING_WORKERS"] = "0"
+	env["PROCESSING_POLL_INTERVAL"] = "10ms"
+	env["PROCESSING_TIMEOUT"] = "1s"
+	env["PROCESSING_MAX_ATTEMPTS"] = "50"
+	env["PROCESSING_MAX_PAGES"] = "-1"
+	env["PROCESSING_MAX_CHARS"] = "10"
+
+	_, err := LoadFrom(envMap(env))
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	for _, want := range []string{"PROCESSING_WORKERS", "PROCESSING_POLL_INTERVAL", "PROCESSING_TIMEOUT",
+		"PROCESSING_MAX_ATTEMPTS", "PROCESSING_MAX_PAGES", "PROCESSING_MAX_CHARS"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not mention %s: %v", want, err)
+		}
+	}
 }
 
 func TestOpenAIKeyNotRequiredYet(t *testing.T) {

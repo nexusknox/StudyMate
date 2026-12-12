@@ -65,9 +65,27 @@ type StorageConfig struct {
 	MaxUploadBytes int64
 }
 
+// ProcessingConfig controls background text extraction and chunking.
 type ProcessingConfig struct {
+	// ChunkSize and ChunkOverlap are measured in characters (Unicode code
+	// points), not tokens.
 	ChunkSize    int
 	ChunkOverlap int
+	// Workers is the number of documents processed concurrently.
+	Workers int
+	// PollInterval is how often idle workers look for pending documents.
+	// New uploads wake a worker immediately.
+	PollInterval time.Duration
+	// Timeout bounds the processing of a single document.
+	Timeout time.Duration
+	// MaxAttempts is how many times a document is tried after transient
+	// errors (storage or database) before it is marked failed.
+	MaxAttempts int
+	// MaxPages caps the number of PDF pages extracted.
+	MaxPages int
+	// MaxChars caps the extracted text per document; longer text is
+	// truncated.
+	MaxChars int
 }
 
 type RetrievalConfig struct {
@@ -133,6 +151,12 @@ func LoadFrom(lookup LookupFunc) (*Config, error) {
 		Processing: ProcessingConfig{
 			ChunkSize:    r.integer("CHUNK_SIZE", 1000),
 			ChunkOverlap: r.integer("CHUNK_OVERLAP", 150),
+			Workers:      r.integer("PROCESSING_WORKERS", 2),
+			PollInterval: r.duration("PROCESSING_POLL_INTERVAL", 10*time.Second),
+			Timeout:      r.duration("PROCESSING_TIMEOUT", 2*time.Minute),
+			MaxAttempts:  r.integer("PROCESSING_MAX_ATTEMPTS", 3),
+			MaxPages:     r.integer("PROCESSING_MAX_PAGES", 2000),
+			MaxChars:     r.integer("PROCESSING_MAX_CHARS", 5_000_000),
 		},
 		Retrieval: RetrievalConfig{
 			TopK: r.integer("RETRIEVAL_TOP_K", 5),
@@ -202,6 +226,24 @@ func (c *Config) validate(r *reader) {
 	}
 	if c.Processing.ChunkOverlap < 0 || c.Processing.ChunkOverlap >= c.Processing.ChunkSize {
 		r.fail("CHUNK_OVERLAP must be at least 0 and smaller than CHUNK_SIZE")
+	}
+	if c.Processing.Workers < 1 || c.Processing.Workers > 32 {
+		r.fail("PROCESSING_WORKERS must be between 1 and 32")
+	}
+	if c.Processing.PollInterval < time.Second {
+		r.fail("PROCESSING_POLL_INTERVAL must be at least 1s")
+	}
+	if c.Processing.Timeout < 5*time.Second {
+		r.fail("PROCESSING_TIMEOUT must be at least 5s")
+	}
+	if c.Processing.MaxAttempts < 1 || c.Processing.MaxAttempts > 10 {
+		r.fail("PROCESSING_MAX_ATTEMPTS must be between 1 and 10")
+	}
+	if c.Processing.MaxPages < 1 {
+		r.fail("PROCESSING_MAX_PAGES must be positive")
+	}
+	if c.Processing.MaxChars < c.Processing.ChunkSize {
+		r.fail("PROCESSING_MAX_CHARS must be at least CHUNK_SIZE")
 	}
 	if c.Retrieval.TopK <= 0 {
 		r.fail("RETRIEVAL_TOP_K must be positive")
