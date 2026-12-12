@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nexusknox/studymate/internal/models"
 )
@@ -22,22 +23,31 @@ func NewDocumentRepository(db DBTX) *DocumentRepository {
 }
 
 const documentColumns = `id, user_id, title, original_filename, storage_key, file_type, content_type,
-	size_bytes, checksum_sha256, status, status_message, processed_at, created_at, updated_at`
+	size_bytes, checksum_sha256, status, status_message, processed_at, processing_attempts,
+	processing_started_at, page_count, char_count, chunk_count, created_at, updated_at`
 
 func scanDocument(row scanner) (*models.Document, error) {
 	var d models.Document
-	var processed sql.NullTime
+	var processed, started sql.NullTime
+	var pages sql.NullInt32
 	err := row.Scan(&d.ID, &d.UserID, &d.Title, &d.OriginalFilename, &d.StorageKey, &d.FileType,
 		&d.ContentType, &d.SizeBytes, &d.ChecksumSHA256, &d.Status, &d.StatusMessage, &processed,
-		&d.CreatedAt, &d.UpdatedAt)
+		&d.ProcessingAttempts, &started, &pages, &d.CharCount, &d.ChunkCount, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
-	if processed.Valid {
-		t := processed.Time
-		d.ProcessedAt = &t
-	}
+	d.ProcessedAt = timePtr(processed)
+	d.ProcessingStartedAt = timePtr(started)
+	d.PageCount = int(pages.Int32)
 	return &d, nil
+}
+
+func timePtr(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	v := t.Time
+	return &v
 }
 
 func oneDocument(row *sql.Row) (*models.Document, error) {
@@ -135,6 +145,38 @@ func (r *DocumentRepository) UpdateTitle(ctx context.Context, userID, id int64, 
 func (r *DocumentRepository) DeleteForUser(ctx context.Context, userID, id int64) (*models.Document, error) {
 	return oneDocument(r.db.QueryRowContext(ctx,
 		`DELETE FROM documents WHERE id = $1 AND user_id = $2 RETURNING `+documentColumns, id, userID))
+}
+
+// RetryForUser puts the user's failed document back in the processing
+// queue with a fresh attempt count. It returns models.ErrNotFound for a
+// missing or foreign document and models.ErrInvalidState when it is being
+// processed or is ready. Retrying a document that is already pending is a
+// no-op.
+func (r *DocumentRepository) RetryForUser(ctx context.Context, userID, id int64) error {
+	var status models.DocumentStatus
+	err := r.db.QueryRowContext(ctx, `
+		WITH target AS (
+			SELECT id, status FROM documents WHERE id = $1 AND user_id = $2
+		), retried AS (
+			UPDATE documents d
+			SET status = 'pending', status_message = '', processing_attempts = 0,
+			    processing_started_at = NULL
+			FROM target
+			WHERE d.id = target.id AND target.status = 'failed'
+			RETURNING d.id
+		)
+		SELECT CASE WHEN EXISTS (SELECT 1 FROM retried) THEN 'pending' ELSE target.status END
+		FROM target`, id, userID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return models.ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("retry document: %w", err)
+	}
+	if status != models.StatusPending {
+		return models.ErrInvalidState
+	}
+	return nil
 }
 
 // escapeLike escapes the LIKE wildcards in s (the default escape is '\').

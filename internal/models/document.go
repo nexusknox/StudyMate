@@ -8,8 +8,9 @@ import (
 // DocumentStatus tracks where a document is in the processing pipeline.
 type DocumentStatus string
 
-// Document statuses. Uploads start as pending; text extraction (Phase 3)
-// moves them to processing and then ready or failed.
+// Document statuses. Uploads start as pending; a background worker moves
+// them to processing and then ready or failed. Failed documents can be
+// retried, which makes them pending again.
 const (
 	StatusPending    DocumentStatus = "pending"
 	StatusProcessing DocumentStatus = "processing"
@@ -45,11 +46,25 @@ type Document struct {
 	SizeBytes        int64
 	ChecksumSHA256   string // lower-case hex
 	Status           DocumentStatus
-	StatusMessage    string
-	ProcessedAt      *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	// StatusMessage explains a failure, or notes something about a ready
+	// document (for example that its text was truncated).
+	StatusMessage string
+	ProcessedAt   *time.Time
+	// ProcessingAttempts counts worker runs since the upload or the last
+	// manual retry.
+	ProcessingAttempts  int
+	ProcessingStartedAt *time.Time
+	// PageCount is 0 for formats without pages.
+	PageCount  int
+	CharCount  int
+	ChunkCount int
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
+
+// ErrInvalidState is returned when an action does not apply to a document
+// in its current processing state, such as retrying one that has not failed.
+var ErrInvalidState = errors.New("action not allowed in the document's current state")
 
 // Collection groups a user's documents, e.g. by course or subject.
 type Collection struct {
