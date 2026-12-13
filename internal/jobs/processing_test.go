@@ -106,3 +106,14 @@ func TestStaleDocumentRecoveryTaskNotifies(t *testing.T) {
 		t.Error("notified with nothing recovered")
 	}
 }
+
+func TestStaleEmbeddingRecoveryTask(t *testing.T) {
+	var notified atomic.Int32
+	task := jobs.StaleEmbeddingRecoveryTask(fakeRecoverer{n: 1}, time.Minute, func() { notified.Add(1) })
+	if task.Name != "stale-embedding-recovery" {
+		t.Errorf("task name = %q", task.Name)
+	}
+	if err := task.Run(context.Background()); err != nil || notified.Load() != 1 {
+		t.Fatalf("err %v, notified %d", err, notified.Load())
+	}
+}

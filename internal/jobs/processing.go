@@ -10,7 +10,9 @@ import (
 	"github.com/nexusknox/studymate/internal/service"
 )
 
-// Processor processes one queued document per call.
+// Processor processes one queued document per call. Both the document
+// processing service and the embedding service implement it, so the same
+// worker pool drives both queues.
 type Processor interface {
 	ProcessNext(ctx context.Context) (service.Outcome, error)
 }
@@ -69,7 +71,7 @@ func (w *ProcessingWorkers) loop(ctx context.Context, id int) {
 		}
 		switch {
 		case err != nil:
-			log.Error("document processing worker error", "err", err)
+			log.Error("background worker error", "err", err)
 			if !w.sleep(ctx, w.poll, false) {
 				return
 			}
@@ -123,8 +125,19 @@ type StaleRecoverer interface {
 // StaleDocumentRecoveryTask returns a task that recovers documents stuck in
 // processing. It runs once at startup and then every interval.
 func StaleDocumentRecoveryTask(r StaleRecoverer, interval time.Duration, onRecovered func()) Task {
+	return staleRecoveryTask("stale-document-recovery", r, interval, onRecovered)
+}
+
+// StaleEmbeddingRecoveryTask returns a task that recovers embedding runs
+// abandoned by a stopped server. It runs once at startup and then every
+// interval.
+func StaleEmbeddingRecoveryTask(r StaleRecoverer, interval time.Duration, onRecovered func()) Task {
+	return staleRecoveryTask("stale-embedding-recovery", r, interval, onRecovered)
+}
+
+func staleRecoveryTask(name string, r StaleRecoverer, interval time.Duration, onRecovered func()) Task {
 	return Task{
-		Name:     "stale-document-recovery",
+		Name:     name,
 		Interval: interval,
 		Timeout:  time.Minute,
 		Run: func(ctx context.Context) error {
