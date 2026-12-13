@@ -40,15 +40,33 @@
 - [x] Retry button for failed documents; extracted text view; live status updates on the document page
 - [x] Extractor, chunker, state machine, repository integration, render and end-to-end handler tests
 
-## Phase 4: AI integration and embeddings (waiting for approval)
+## Phase 4: AI integration and embeddings (done)
 
-- [ ] OpenAI client, embedding generation and pgvector storage for `document_chunks`
-- [ ] Background embedding workers with retry and API error handling
-- [ ] Token usage tracking
+- [x] OpenAI API client over `net/http`: configurable base URL, model, dimensions and timeout
+- [x] Retries with exponential back-off and jitter, `Retry-After` support, no retries for auth, quota and validation errors
+- [x] Typed API errors, API key redaction, bounded error messages and response sizes
+- [x] Embedding generation with request batching by count and estimated tokens, response validation
+- [x] Chat completion client and `ChatService` (with usage recording) ready for question answering
+- [x] pgvector setup: migration enables the extension (or explains how), version check, `vector(1536)` column, HNSW cosine index
+- [x] Per-document embedding status (`none`, `pending`, `processing`, `ready`, `failed`) with model and dimension recorded
+- [x] Background embedding workers woken by processing, `SKIP LOCKED` claims, resumable batches, stale run recovery
+- [x] Error handling: temporary errors retried up to `EMBEDDING_MAX_ATTEMPTS`, rejected input fails, configuration errors pause
+- [x] Re-processing replaces embeddings; model or dimension changes re-embed documents
+- [x] Token usage log (`ai_usage`) per user, document, operation and model
+- [x] Works without `OPENAI_API_KEY`: documents still processed, indexing shown as disabled
+- [x] Search indexing section, live status and Retry indexing on the document page
+- [x] Repository nearest-neighbour query filtered by owner and model (basis for Phase 5)
+- [x] Client tests against `httptest` fakes, service, handler, repository integration and migration tests
+
+## Phase 5: Search and retrieval (waiting for approval)
+
+- [ ] Semantic search, vector similarity search and result ranking
+- [ ] Document and collection filtering
+- [ ] Keyword and hybrid retrieval
+- [ ] Retrieval testing
 
 ## Later phases
 
-- [ ] Semantic, keyword and hybrid search over chunks
 - [ ] Document tags
 - [ ] Chat with citations (chunk pages and sections are already stored)
 - [ ] Summaries, flashcards and quizzes
@@ -77,11 +95,26 @@
 - DOCX headers, footers, footnotes, comments and embedded images are not
   extracted, and DOCX chunks have no page numbers (Word pages depend on
   rendering).
-- Chunk sizes are in characters, not model tokens; Phase 4 can budget tokens
-  on top.
+- Chunk sizes are in characters, not model tokens. Embedding batches use a
+  conservative estimate of one token per character; no tokenizer is bundled.
 - A parser that hangs is abandoned after `PROCESSING_TIMEOUT`, but Go cannot
   stop its goroutine; it keeps using CPU until it finishes. Each such
   document is processed only once per retry.
 - Workers run inside the web server process; there is no separate worker
   command yet.
 - Keyword (full-text) search over chunks is not built yet (Phase 5).
+- The embedding dimension is fixed at 1536 by the database column; another
+  size needs a new migration.
+- pgvector must be installed by a superuser on the PostgreSQL server; the
+  application role cannot create the extension itself.
+- A changed or fixed `OPENAI_API_KEY` takes effect only after a restart, and
+  paused documents are retried every `EMBEDDING_POLL_INTERVAL` per worker
+  while the configuration stays broken.
+- Token usage is recorded but not shown in the UI yet, and there are no
+  per-user limits or cost estimates.
+- Usage of a request whose result could not be stored (for example a database
+  error right after the API call) is still recorded, which is correct for
+  billing but means a retry may pay for the same batch twice.
+- The HNSW index is not used for very small tables (PostgreSQL scans them
+  instead), and its build uses more memory than IVFFlat on large data.
+- Embedding workers run inside the web server process.
