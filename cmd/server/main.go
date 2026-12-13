@@ -25,6 +25,7 @@ import (
 	"github.com/nexusknox/studymate/internal/jobs"
 	"github.com/nexusknox/studymate/internal/logging"
 	"github.com/nexusknox/studymate/internal/middleware"
+	"github.com/nexusknox/studymate/internal/openai"
 	"github.com/nexusknox/studymate/internal/render"
 	"github.com/nexusknox/studymate/internal/repository"
 	"github.com/nexusknox/studymate/internal/service"
@@ -94,6 +95,19 @@ func run() error {
 	documents := repository.NewDocumentRepository(db)
 	collections := repository.NewCollectionRepository(db)
 	chunks := repository.NewChunkRepository(db)
+	usage := repository.NewUsageRepository(db)
+	embeddings := repository.NewEmbeddingRepository(db)
+
+	// Search indexing (chunk embeddings) runs only with an API key. Without
+	// one the app works as before and documents wait, marked pending.
+	embedder, err := newEmbedder(ctx, cfg, embeddings, usage, logger)
+	if err != nil {
+		return err
+	}
+	notifyEmbedding := func() {}
+	if embedder != nil {
+		notifyEmbedding = embedder.workers.Notify
+	}
 
 	// Document processing runs in background workers inside this process.
 	processor, err := service.NewProcessingService(repository.NewProcessingRepository(db), files,
@@ -104,7 +118,7 @@ func run() error {
 			MaxAttempts:  cfg.Processing.MaxAttempts,
 			MaxPages:     cfg.Processing.MaxPages,
 			MaxChars:     cfg.Processing.MaxChars,
-		}, logger)
+		}, logger, service.WithQueueNotifier(notifyEmbedding))
 	if err != nil {
 		return err
 	}
@@ -113,6 +127,8 @@ func run() error {
 	documentSvc := service.NewDocumentService(documents, collections, chunks, files, cfg.Storage.MaxUploadBytes, logger,
 		service.WithQueueNotifier(workers.Notify))
 	collectionSvc := service.NewCollectionService(collections)
+	indexingSvc := service.NewIndexingService(embeddings, embedder != nil, logger,
+		service.WithQueueNotifier(notifyEmbedding))
 
 	var h *handlers.Handlers
 	csrf := middleware.NewCSRF(csrfSigner, cfg.App.IsProduction(), handlers.UploadRequestLimit(cfg.Storage.MaxUploadBytes), logger,
@@ -122,6 +138,7 @@ func run() error {
 		Account:        accountSvc,
 		Docs:           documentSvc,
 		Collections:    collectionSvc,
+		Indexing:       indexingSvc,
 		Renderer:       renderer,
 		Cookie:         middleware.SessionCookie{Name: cfg.Session.CookieName, Secure: cfg.App.IsProduction()},
 		CSRF:           csrf,
@@ -135,8 +152,14 @@ func run() error {
 	scheduler := jobs.NewScheduler(logger)
 	scheduler.Add(jobs.SessionCleanupTask(authSvc, cfg.Session.CleanupInterval, logger))
 	scheduler.Add(jobs.StaleDocumentRecoveryTask(processor, 5*time.Minute, workers.Notify))
+	if embedder != nil {
+		scheduler.Add(jobs.StaleEmbeddingRecoveryTask(embedder.service, 5*time.Minute, notifyEmbedding))
+	}
 	scheduler.Start(ctx)
 	workers.Start(ctx)
+	if embedder != nil {
+		embedder.workers.Start(ctx)
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.App.Addr(),
@@ -154,7 +177,8 @@ func run() error {
 	errCh := make(chan error, 1)
 	go func() {
 		logger.Info("server starting", "addr", srv.Addr, "env", cfg.App.Env, "base_url", cfg.App.BaseURL,
-			"document_storage", files.Root(), "processing_workers", cfg.Processing.Workers)
+			"document_storage", files.Root(), "processing_workers", cfg.Processing.Workers,
+			"search_indexing", embedder != nil)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -176,6 +200,78 @@ func run() error {
 	scheduler.Wait()
 	// Workers put any document they were processing back in the queue.
 	workers.Wait()
+	if embedder != nil {
+		embedder.workers.Wait()
+	}
 	logger.Info("server stopped")
 	return nil
+}
+
+// embedder bundles the embedding service and its workers.
+type embedder struct {
+	service *service.EmbeddingService
+	workers *jobs.ProcessingWorkers
+}
+
+// newEmbedder builds the OpenAI client, embedding service and workers, or
+// returns nil when no API key is configured. It refuses to start when the
+// configured vector size differs from the database column, and queues
+// documents embedded with a previous model for re-embedding.
+func newEmbedder(ctx context.Context, cfg *config.Config, repo *repository.EmbeddingRepository,
+	usage *repository.UsageRepository, logger *slog.Logger) (*embedder, error) {
+	dims, err := repo.StorageDimensions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.OpenAI.Enabled() {
+		logger.Warn("OPENAI_API_KEY is not set: search indexing is disabled; documents are still processed " +
+			"and will be indexed once a key is configured")
+		return nil, nil
+	}
+	if cfg.OpenAI.EmbeddingDimensions != dims {
+		return nil, fmt.Errorf("OPENAI_EMBEDDING_DIMENSIONS is %d but the database stores %d-dimensional vectors; "+
+			"use %d (text-embedding-3 models can shorten their vectors) or add a migration that changes the column",
+			cfg.OpenAI.EmbeddingDimensions, dims, dims)
+	}
+	aiLogger := logger.With("component", "openai")
+	client, err := openai.New(openai.Options{
+		APIKey:         cfg.OpenAI.APIKey,
+		BaseURL:        cfg.OpenAI.BaseURL,
+		Timeout:        cfg.OpenAI.Timeout,
+		MaxRetries:     retries(cfg.OpenAI.MaxRetries),
+		MaxBatchInputs: cfg.Embedding.BatchSize,
+		Logger:         aiLogger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	svc, err := service.NewEmbeddingService(repo, client, usage, service.EmbeddingOptions{
+		Model:       cfg.OpenAI.EmbeddingModel,
+		Dimensions:  cfg.OpenAI.EmbeddingDimensions,
+		BatchSize:   cfg.Embedding.BatchSize,
+		MaxAttempts: cfg.Embedding.MaxAttempts,
+		// A run stores a batch at least once per API call, so it is only
+		// abandoned if one call (with all its retries) is overdue.
+		StaleAfter: client.WorstCaseDuration() + 2*time.Minute,
+	}, logger.With("component", "embedding"))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := svc.QueueOutdated(ctx); err != nil {
+		return nil, err
+	}
+	logger.Info("search indexing enabled", "model", cfg.OpenAI.EmbeddingModel, "dimensions", dims,
+		"workers", cfg.Embedding.Workers, "base_url", cfg.OpenAI.BaseURL)
+	workers := jobs.NewProcessingWorkers(svc, cfg.Embedding.Workers, cfg.Embedding.PollInterval,
+		logger.With("queue", "embedding"))
+	return &embedder{service: svc, workers: workers}, nil
+}
+
+// retries maps OPENAI_MAX_RETRIES to the client option, where 0 selects
+// the client's default.
+func retries(n int) int {
+	if n == 0 {
+		return openai.NoRetries
+	}
+	return n
 }
