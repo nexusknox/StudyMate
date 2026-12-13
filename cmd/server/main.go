@@ -230,7 +230,7 @@ func newEmbedder(ctx context.Context, cfg *config.Config, repo *repository.Embed
 	}
 	if cfg.OpenAI.EmbeddingDimensions != dims {
 		return nil, fmt.Errorf("OPENAI_EMBEDDING_DIMENSIONS is %d but the database stores %d-dimensional vectors; "+
-			"use %d (text-embedding-3 models can shorten their vectors) or add a migration that changes the column",
+			"set it to %d or add a migration that changes the document_chunks.embedding column",
 			cfg.OpenAI.EmbeddingDimensions, dims, dims)
 	}
 	aiLogger := logger.With("component", "openai")
