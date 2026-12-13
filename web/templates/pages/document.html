@@ -72,6 +72,45 @@
             </div>
         </section>
 
+        {{if eq $doc.Status "ready"}}
+        {{$indexing := .Data.IndexingEnabled}}
+        <section class="card mb-4" aria-labelledby="indexingHeading"
+                 {{if and $indexing (or (eq $doc.EmbeddingStatus "pending") (eq $doc.EmbeddingStatus "processing"))}}data-status-url="/documents/{{$doc.ID}}/status" data-status-field="index_status" data-status="{{$doc.EmbeddingStatus}}"{{end}}>
+            <div class="card-body">
+                <h2 class="h5 mb-3" id="indexingHeading">Search indexing</h2>
+                {{if eq $doc.EmbeddingStatus "ready"}}
+                    <p class="mb-2"><span class="badge rounded-pill text-bg-success">Indexed</span>
+                        <span class="small text-body-secondary ms-1">{{$doc.ChunkCount}} chunks are ready for search and questions.</span></p>
+                    <dl class="row small mb-0">
+                        <dt class="col-sm-4 text-body-secondary fw-normal">Model</dt>
+                        <dd class="col-sm-8 text-break">{{$doc.EmbeddingModel}} ({{$doc.EmbeddingDimensions}} dimensions)</dd>
+                        <dt class="col-sm-4 text-body-secondary fw-normal">Indexed</dt>
+                        <dd class="col-sm-8 mb-0">{{datetime $doc.EmbeddedAt}}</dd>
+                    </dl>
+                {{else if eq $doc.EmbeddingStatus "failed"}}
+                    <div class="alert alert-danger small" role="alert">
+                        {{if $doc.EmbeddingMessage}}{{$doc.EmbeddingMessage}}{{else}}Search indexing failed.{{end}}
+                    </div>
+                    <form method="post" action="/documents/{{$doc.ID}}/index/retry">
+                        {{template "csrf" .}}
+                        <button class="btn btn-primary" type="submit">Retry indexing</button>
+                    </form>
+                {{else if not $indexing}}
+                    <p class="mb-1"><span class="badge rounded-pill text-bg-secondary">Disabled</span></p>
+                    <p class="small text-body-secondary mb-0">Search indexing is turned off on this server because no
+                        AI service is configured. This document will be indexed automatically once it is set up.</p>
+                {{else}}
+                    <p class="mb-1 d-flex align-items-center gap-2">
+                        <span class="spinner-border spinner-border-sm text-primary" aria-hidden="true"></span>
+                        <span>{{if eq $doc.EmbeddingStatus "processing"}}Indexing for search…{{else}}Waiting for search indexing…{{end}}</span>
+                    </p>
+                    {{with $doc.EmbeddingMessage}}<p class="small text-body-secondary mb-1">{{.}}</p>{{end}}
+                    <p class="small text-body-secondary mb-0" data-status-note>This page updates automatically when indexing finishes.</p>
+                {{end}}
+            </div>
+        </section>
+        {{end}}
+
         <section class="card" aria-labelledby="renameHeading">
             <div class="card-body">
                 <h2 class="h5 mb-3" id="renameHeading">Rename</h2>

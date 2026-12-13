@@ -48,6 +48,8 @@ document.querySelectorAll('input[type="file"][data-max-bytes]').forEach((input) 
 document.querySelectorAll("[data-status-url]").forEach((el) => {
     const url = el.dataset.statusUrl;
     const initial = el.dataset.status;
+    // Which field of the status JSON to watch ("status" or "index_status").
+    const field = el.dataset.statusField || "status";
     let remaining = 200; // about 10 minutes at 3 seconds
     const poll = async () => {
         if (remaining-- <= 0) return;
@@ -56,7 +58,7 @@ document.querySelectorAll("[data-status-url]").forEach((el) => {
             const type = res.headers.get("Content-Type") || "";
             if (!res.ok || !type.startsWith("application/json")) return;
             const body = await res.json();
-            if (body.status !== initial) {
+            if (body[field] !== initial) {
                 window.location.reload();
                 return;
             }
