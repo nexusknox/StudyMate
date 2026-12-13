@@ -32,12 +32,20 @@ func TestMigrationsRoundTrip(t *testing.T) {
 			break
 		}
 	}
-	for _, table := range []string{"users", "sessions", "documents", "collections", "collection_documents", "document_chunks"} {
+	for _, table := range []string{"users", "sessions", "documents", "collections", "collection_documents", "document_chunks", "ai_usage"} {
 		var exists bool
 		db.QueryRowContext(ctx, `SELECT to_regclass('public.' || $1) IS NOT NULL`, table).Scan(&exists)
 		if exists {
 			t.Errorf("%s table should be dropped after rolling back", table)
 		}
+	}
+
+	// The vector extension survives the rollback (only a superuser could
+	// create it again), so migrating up works for the normal role.
+	var ext bool
+	db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')`).Scan(&ext)
+	if !ext {
+		t.Error("vector extension should be kept by the down migration")
 	}
 
 	if _, err := m.Up(ctx); err != nil {
