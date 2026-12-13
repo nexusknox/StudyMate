@@ -14,6 +14,7 @@ import (
 )
 
 type procFixture struct {
+	store  *testutil.MemoryStore
 	docs   *testutil.MemoryDocuments
 	queue  *testutil.MemoryProcessing
 	chunks *testutil.MemoryChunks
@@ -40,6 +41,7 @@ func newProcFixture(t *testing.T, opts service.ProcessingOptions) *procFixture {
 		t.Fatal(err)
 	}
 	return &procFixture{
+		store:  store,
 		docs:   store.Documents(),
 		queue:  queue,
 		chunks: store.Chunks(),

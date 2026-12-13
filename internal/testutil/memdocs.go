@@ -27,6 +27,9 @@ func (m *MemoryStore) init() {
 	if m.chunks == nil {
 		m.chunks = map[int64][]models.DocumentChunk{}
 	}
+	if m.vectors == nil {
+		m.vectors = map[int64][]float32{}
+	}
 }
 
 // Documents returns the document store view.

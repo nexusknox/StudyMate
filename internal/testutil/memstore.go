@@ -48,6 +48,9 @@ type MemoryStore struct {
 	collections map[int64]*models.Collection
 	links       map[link]bool
 	chunks      map[int64][]models.DocumentChunk
+	// vectors holds chunk embeddings by chunk ID.
+	vectors map[int64][]float32
+	usage   []models.AIUsage
 }
 
 func NewMemoryStore() *MemoryStore {
