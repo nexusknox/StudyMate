@@ -58,8 +58,19 @@ type Document struct {
 	PageCount  int
 	CharCount  int
 	ChunkCount int
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// Embedding state of the document's chunks; see EmbeddingStatus.
+	EmbeddingStatus EmbeddingStatus
+	// EmbeddingMessage explains a failure or a delay to the owner.
+	EmbeddingMessage   string
+	EmbeddingAttempts  int
+	EmbeddingStartedAt *time.Time
+	// EmbeddingModel and EmbeddingDimensions describe the stored vectors
+	// ("" and 0 before the first batch is stored).
+	EmbeddingModel      string
+	EmbeddingDimensions int
+	EmbeddedAt          *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // ErrInvalidState is returned when an action does not apply to a document

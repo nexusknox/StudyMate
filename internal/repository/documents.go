@@ -24,21 +24,28 @@ func NewDocumentRepository(db DBTX) *DocumentRepository {
 
 const documentColumns = `id, user_id, title, original_filename, storage_key, file_type, content_type,
 	size_bytes, checksum_sha256, status, status_message, processed_at, processing_attempts,
-	processing_started_at, page_count, char_count, chunk_count, created_at, updated_at`
+	processing_started_at, page_count, char_count, chunk_count, embedding_status, embedding_message,
+	embedding_attempts, embedding_started_at, embedding_model, embedding_dimensions, embedded_at,
+	created_at, updated_at`
 
 func scanDocument(row scanner) (*models.Document, error) {
 	var d models.Document
-	var processed, started sql.NullTime
-	var pages sql.NullInt32
+	var processed, started, embedStarted, embedded sql.NullTime
+	var pages, dims sql.NullInt32
 	err := row.Scan(&d.ID, &d.UserID, &d.Title, &d.OriginalFilename, &d.StorageKey, &d.FileType,
 		&d.ContentType, &d.SizeBytes, &d.ChecksumSHA256, &d.Status, &d.StatusMessage, &processed,
-		&d.ProcessingAttempts, &started, &pages, &d.CharCount, &d.ChunkCount, &d.CreatedAt, &d.UpdatedAt)
+		&d.ProcessingAttempts, &started, &pages, &d.CharCount, &d.ChunkCount, &d.EmbeddingStatus,
+		&d.EmbeddingMessage, &d.EmbeddingAttempts, &embedStarted, &d.EmbeddingModel, &dims, &embedded,
+		&d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 	d.ProcessedAt = timePtr(processed)
 	d.ProcessingStartedAt = timePtr(started)
 	d.PageCount = int(pages.Int32)
+	d.EmbeddingStartedAt = timePtr(embedStarted)
+	d.EmbeddedAt = timePtr(embedded)
+	d.EmbeddingDimensions = int(dims.Int32)
 	return &d, nil
 }
 
@@ -86,6 +93,7 @@ func (r *DocumentRepository) Create(ctx context.Context, d *models.Document, col
 	if err != nil {
 		return fmt.Errorf("insert document: %w", err)
 	}
+	d.EmbeddingStatus = models.EmbeddingNone
 	return nil
 }
 

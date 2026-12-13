@@ -44,7 +44,8 @@ func (r *ProcessingRepository) ClaimNext(ctx context.Context, now time.Time) (*m
 }
 
 // Complete stores the chunks of a claimed document and marks it ready, in
-// one transaction. Existing chunks are replaced.
+// one transaction. Existing chunks (and so their embeddings) are replaced,
+// and the document is queued for embedding.
 func (r *ProcessingRepository) Complete(ctx context.Context, d *models.Document, res models.ProcessingResult, at time.Time) error {
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -78,7 +79,9 @@ func (r *ProcessingRepository) Complete(ctx context.Context, d *models.Document,
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE documents
 		SET status = 'ready', status_message = $2, processed_at = $3, processing_started_at = NULL,
-		    page_count = $4, char_count = $5, chunk_count = $6
+		    page_count = $4, char_count = $5, chunk_count = $6,
+		    embedding_status = 'pending', embedding_message = '', embedding_attempts = 0,
+		    embedding_started_at = NULL, embedding_model = '', embedding_dimensions = NULL, embedded_at = NULL
 		WHERE id = $1`, d.ID, res.Notice, at, pages, res.CharCount, len(res.Chunks)); err != nil {
 		return fmt.Errorf("mark document ready: %w", err)
 	}

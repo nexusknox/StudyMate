@@ -107,6 +107,8 @@ func (q *MemoryProcessing) Complete(_ context.Context, d *models.Document, res m
 	processed := at
 	cur.Status, cur.StatusMessage, cur.ProcessedAt, cur.ProcessingStartedAt = models.StatusReady, res.Notice, &processed, nil
 	cur.PageCount, cur.CharCount, cur.ChunkCount = res.PageCount, res.CharCount, len(chunks)
+	cur.EmbeddingStatus, cur.EmbeddingMessage, cur.EmbeddingAttempts = models.EmbeddingPending, "", 0
+	cur.EmbeddingStartedAt, cur.EmbeddingModel, cur.EmbeddingDimensions, cur.EmbeddedAt = nil, "", 0, nil
 	return nil
 }
 

@@ -56,7 +56,7 @@ func (s *MemoryDocuments) Create(_ context.Context, d *models.Document, collecti
 		}
 	}
 	d.ID = s.m.id()
-	d.Status = models.StatusPending
+	d.Status, d.EmbeddingStatus = models.StatusPending, models.EmbeddingNone
 	d.CreatedAt = time.Now()
 	d.UpdatedAt = d.CreatedAt
 	cp := *d
