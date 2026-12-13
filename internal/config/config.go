@@ -26,6 +26,7 @@ type Config struct {
 	OpenAI     OpenAIConfig
 	Storage    StorageConfig
 	Processing ProcessingConfig
+	Embedding  EmbeddingConfig
 	Retrieval  RetrievalConfig
 	SMTP       SMTPConfig
 }
@@ -51,14 +52,46 @@ type SessionConfig struct {
 	CleanupInterval time.Duration
 }
 
-// OpenAIConfig is loaded now so configuration is documented in one place;
-// it is validated when AI features are enabled in a later phase.
+// OpenAIConfig configures the OpenAI API client. AI features are enabled
+// only when APIKey is set; without it the app runs and documents are still
+// processed, but embeddings wait until a key is configured.
 type OpenAIConfig struct {
-	APIKey              string
+	APIKey string
+	// BaseURL is the API root, e.g. https://api.openai.com/v1. It can point
+	// at a compatible server or a local fake for testing.
+	BaseURL             string
 	ChatModel           string
 	EmbeddingModel      string
 	EmbeddingDimensions int
+	// Timeout bounds a single HTTP request to the API.
+	Timeout time.Duration
+	// MaxRetries is how many times a request is retried after rate limits,
+	// server errors and network failures.
+	MaxRetries int
 }
+
+// Enabled reports whether an API key is configured.
+func (c OpenAIConfig) Enabled() bool { return c.APIKey != "" }
+
+// EmbeddingConfig controls the background embedding workers.
+type EmbeddingConfig struct {
+	// Workers is the number of documents embedded concurrently.
+	Workers int
+	// BatchSize is the maximum number of chunks sent in one API request.
+	BatchSize int
+	// PollInterval is how often idle workers look for documents to embed.
+	PollInterval time.Duration
+	// MaxAttempts is how many worker runs a document gets after temporary
+	// API errors before it is marked failed.
+	MaxAttempts int
+}
+
+// MaxEmbeddingDimensions is the largest vector pgvector can index with HNSW.
+const MaxEmbeddingDimensions = 2000
+
+// MaxChunkSize keeps every chunk within the embedding models' input limit
+// (8191 tokens; one character is at most about one token).
+const MaxChunkSize = 8000
 
 type StorageConfig struct {
 	DocumentPath   string
@@ -140,9 +173,12 @@ func LoadFrom(lookup LookupFunc) (*Config, error) {
 		},
 		OpenAI: OpenAIConfig{
 			APIKey:              r.str("OPENAI_API_KEY", ""),
+			BaseURL:             strings.TrimRight(r.str("OPENAI_BASE_URL", "https://api.openai.com/v1"), "/"),
 			ChatModel:           r.str("OPENAI_CHAT_MODEL", ""),
 			EmbeddingModel:      r.str("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
 			EmbeddingDimensions: r.integer("OPENAI_EMBEDDING_DIMENSIONS", 1536),
+			Timeout:             r.duration("OPENAI_TIMEOUT", 60*time.Second),
+			MaxRetries:          r.integer("OPENAI_MAX_RETRIES", 3),
 		},
 		Storage: StorageConfig{
 			DocumentPath:   r.str("DOCUMENT_STORAGE_PATH", "./data/documents"),
@@ -157,6 +193,12 @@ func LoadFrom(lookup LookupFunc) (*Config, error) {
 			MaxAttempts:  r.integer("PROCESSING_MAX_ATTEMPTS", 3),
 			MaxPages:     r.integer("PROCESSING_MAX_PAGES", 2000),
 			MaxChars:     r.integer("PROCESSING_MAX_CHARS", 5_000_000),
+		},
+		Embedding: EmbeddingConfig{
+			Workers:      r.integer("EMBEDDING_WORKERS", 1),
+			BatchSize:    r.integer("EMBEDDING_BATCH_SIZE", 100),
+			PollInterval: r.duration("EMBEDDING_POLL_INTERVAL", 10*time.Second),
+			MaxAttempts:  r.integer("EMBEDDING_MAX_ATTEMPTS", 5),
 		},
 		Retrieval: RetrievalConfig{
 			TopK: r.integer("RETRIEVAL_TOP_K", 5),
@@ -221,8 +263,8 @@ func (c *Config) validate(r *reader) {
 	if c.Storage.MaxUploadBytes <= 0 {
 		r.fail("MAX_UPLOAD_SIZE_MB must be positive")
 	}
-	if c.Processing.ChunkSize <= 0 {
-		r.fail("CHUNK_SIZE must be positive")
+	if c.Processing.ChunkSize <= 0 || c.Processing.ChunkSize > MaxChunkSize {
+		r.fail("CHUNK_SIZE must be between 1 and %d so chunks fit the embedding model's input limit", MaxChunkSize)
 	}
 	if c.Processing.ChunkOverlap < 0 || c.Processing.ChunkOverlap >= c.Processing.ChunkSize {
 		r.fail("CHUNK_OVERLAP must be at least 0 and smaller than CHUNK_SIZE")
@@ -248,9 +290,57 @@ func (c *Config) validate(r *reader) {
 	if c.Retrieval.TopK <= 0 {
 		r.fail("RETRIEVAL_TOP_K must be positive")
 	}
-	if c.OpenAI.EmbeddingDimensions <= 0 {
-		r.fail("OPENAI_EMBEDDING_DIMENSIONS must be positive")
+	c.validateOpenAI(r)
+	if c.Embedding.Workers < 1 || c.Embedding.Workers > 16 {
+		r.fail("EMBEDDING_WORKERS must be between 1 and 16")
 	}
+	if c.Embedding.BatchSize < 1 || c.Embedding.BatchSize > 2048 {
+		r.fail("EMBEDDING_BATCH_SIZE must be between 1 and 2048")
+	}
+	if c.Embedding.PollInterval < time.Second {
+		r.fail("EMBEDDING_POLL_INTERVAL must be at least 1s")
+	}
+	if c.Embedding.MaxAttempts < 1 || c.Embedding.MaxAttempts > 20 {
+		r.fail("EMBEDDING_MAX_ATTEMPTS must be between 1 and 20")
+	}
+}
+
+func (c *Config) validateOpenAI(r *reader) {
+	o := c.OpenAI
+	if o.EmbeddingDimensions < 1 || o.EmbeddingDimensions > MaxEmbeddingDimensions {
+		r.fail("OPENAI_EMBEDDING_DIMENSIONS must be between 1 and %d", MaxEmbeddingDimensions)
+	}
+	if o.EmbeddingModel == "" {
+		r.fail("OPENAI_EMBEDDING_MODEL must not be empty")
+	}
+	if o.Timeout < time.Second || o.Timeout > 10*time.Minute {
+		r.fail("OPENAI_TIMEOUT must be between 1s and 10m")
+	}
+	if o.MaxRetries < 0 || o.MaxRetries > 10 {
+		r.fail("OPENAI_MAX_RETRIES must be between 0 and 10")
+	}
+	u, err := url.Parse(o.BaseURL)
+	switch {
+	case err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http"):
+		r.fail("OPENAI_BASE_URL must be an absolute http(s) URL such as https://api.openai.com/v1")
+	case u.Scheme == "http" && !isLoopback(u.Hostname()):
+		// The API key travels in a header: never send it in clear text
+		// over the network.
+		r.fail("OPENAI_BASE_URL must use https unless it points at localhost")
+	case u.User != nil || u.RawQuery != "" || u.Fragment != "":
+		r.fail("OPENAI_BASE_URL must not contain credentials, a query or a fragment")
+	}
+	if o.Enabled() && o.ChatModel == "" {
+		r.fail("OPENAI_CHAT_MODEL is required when OPENAI_API_KEY is set")
+	}
+}
+
+func isLoopback(host string) bool {
+	switch host {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	return false
 }
 
 // reader wraps a lookup function and accumulates errors.
