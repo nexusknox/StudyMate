@@ -348,3 +348,29 @@ func TestDocumentServiceRetryTextAndNotify(t *testing.T) {
 		t.Fatalf("retry failed document: %v (notified %d)", err, notified-before)
 	}
 }
+
+func TestProcessedDocumentsAreQueuedForEmbedding(t *testing.T) {
+	store := testutil.NewMemoryStore()
+	files := testutil.NewMemoryFiles()
+	notified := 0
+	proc, err := service.NewProcessingService(store.Processing(), files, defaultProcOptions(), testutil.DiscardLogger(),
+		service.WithQueueNotifier(func() { notified++ }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := service.NewDocumentService(store.Documents(), store.Collections(), store.Chunks(), files, 1<<20, testutil.DiscardLogger())
+	d, err := docs.Upload(context.Background(), 1, upload("notes.txt", []byte("Some study notes about cells.")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.EmbeddingStatus != models.EmbeddingNone {
+		t.Errorf("new upload embedding status = %q", d.EmbeddingStatus)
+	}
+	if out, err := proc.ProcessNext(context.Background()); err != nil || out != service.OutcomeDone {
+		t.Fatalf("ProcessNext = %v, %v", out, err)
+	}
+	got, _ := store.Documents().GetForUser(context.Background(), 1, d.ID)
+	if got.EmbeddingStatus != models.EmbeddingPending || notified != 1 {
+		t.Errorf("embedding status = %q, notified = %d", got.EmbeddingStatus, notified)
+	}
+}

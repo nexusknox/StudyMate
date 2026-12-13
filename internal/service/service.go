@@ -71,8 +71,10 @@ func WithClock(now func() time.Time) Option {
 	return func(o *options) { o.now = now }
 }
 
-// WithQueueNotifier sets a function called whenever a document is queued
-// for processing, so background workers can start at once.
+// WithQueueNotifier sets a function called whenever work is queued for
+// the next stage: by the document service when a document is queued for
+// processing, and by the processing service when a processed document is
+// queued for embedding. It lets background workers start at once.
 func WithQueueNotifier(fn func()) Option {
 	return func(o *options) { o.notify = fn }
 }

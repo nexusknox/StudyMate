@@ -80,6 +80,9 @@ type ProcessingService struct {
 	extract ExtractFunc
 	logger  *slog.Logger
 	now     func() time.Time
+	// notify is called after a document's chunks are stored, to wake the
+	// embedding workers.
+	notify func()
 }
 
 // NewProcessingService validates the options and returns a processor.
@@ -92,8 +95,12 @@ func NewProcessingService(queue ProcessingQueue, files storage.Store, opts Proce
 		return nil, errors.New("processing: timeout and max attempts must be positive")
 	}
 	o := applyOptions(options)
+	notify := o.notify
+	if notify == nil {
+		notify = func() {}
+	}
 	return &ProcessingService{queue: queue, files: files, opts: opts, extract: extract.Extract,
-		logger: logger, now: o.now}, nil
+		logger: logger, now: o.now, notify: notify}, nil
 }
 
 // SetExtractor replaces the text extractor (used by tests).
@@ -163,6 +170,7 @@ func (s *ProcessingService) ProcessNext(ctx context.Context) (Outcome, error) {
 		if err == nil {
 			log.InfoContext(ctx, "document processed", "chunks", len(res.Chunks), "chars", res.CharCount,
 				"pages", res.PageCount, "duration_ms", time.Since(start).Milliseconds())
+			s.notify()
 			return OutcomeDone, nil
 		}
 		perr = err // database trouble: treat as transient below
