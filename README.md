@@ -5,17 +5,21 @@ ask questions answered from those materials with citations, and generate
 summaries, flashcards and quizzes.
 
 This repository currently contains **Phase 1 (foundation)**, **Phase 2
-(document upload and management)** and **Phase 3 (text extraction and
-chunking)**: accounts and sessions; uploading, listing, renaming,
-downloading and deleting study documents and organizing them into
-collections; and background workers that extract each document's text and
-split it into chunks with page and section metadata. AI features come in
-later phases (see [TODO.md](TODO.md)).
+(document upload and management)**, **Phase 3 (text extraction and
+chunking)** and **Phase 4 (AI integration and embeddings)**: accounts and
+sessions; uploading, listing, renaming, downloading and deleting study
+documents and organizing them into collections; background workers that
+extract each document's text and split it into chunks with page and section
+metadata; and an OpenAI client with background workers that store a vector
+embedding for every chunk in PostgreSQL with pgvector. Search, chat and
+study tools come in later phases (see [TODO.md](TODO.md)).
 
 ## Stack
 
 - Go (standard library `net/http`, `html/template`, `database/sql`, `log/slog`)
-- PostgreSQL (via the `pgx` driver)
+- PostgreSQL (via the `pgx` driver) with the
+  [pgvector](https://github.com/pgvector/pgvector) extension
+- OpenAI API over plain `net/http` (embeddings and chat completions; no SDK)
 - Server-rendered HTML with Bootstrap 5 loaded from a CDN with SRI hashes
 - bcrypt password hashing (`golang.org/x/crypto`)
 - PDF text extraction with [`github.com/ledongthuc/pdf`](https://github.com/ledongthuc/pdf)
@@ -35,11 +39,12 @@ internal/storage  local-disk document storage (random keys, per-user directories
 internal/filetype upload type validation by extension and content
 internal/extract  text extraction (PDF, DOCX, TXT, Markdown) and normalization
 internal/chunk    deterministic text chunking with page/section metadata
+internal/openai   OpenAI API client: embeddings, chat, retries, typed errors
 internal/auth     password hashing, session tokens, CSRF token signing
 internal/middleware  sessions, CSRF, security headers, logging, recovery
 internal/handlers HTTP handlers and routes
 internal/render   template rendering
-internal/jobs     background jobs: session cleanup, document processing workers
+internal/jobs     background jobs: session cleanup, processing and embedding workers
 internal/validation  input validation helpers
 migrations        versioned SQL migrations (embedded in the binaries)
 web               templates and static assets (embedded)
@@ -49,6 +54,9 @@ web               templates and static assets (embedded)
 
 - Go 1.25 or newer
 - PostgreSQL 14 or newer, installed and running on your machine
+- pgvector 0.8 or newer installed into that PostgreSQL (see [pgvector](#pgvector))
+- Optional: an OpenAI API key, for search indexing. Without one the app runs
+  normally and documents wait to be indexed.
 
 ## Setup
 
@@ -57,7 +65,13 @@ web               templates and static assets (embedded)
    ```sh
    psql -U postgres -c "CREATE ROLE studymate LOGIN PASSWORD 'studymate'"
    psql -U postgres -c "CREATE DATABASE studymate OWNER studymate"
+   psql -U postgres -d studymate -c "CREATE EXTENSION IF NOT EXISTS vector"
    ```
+
+   The last command needs a superuser: pgvector is not a "trusted"
+   extension, so the `studymate` role cannot create it. Once it exists, the
+   migrations (run as `studymate`) use it. If it is missing, the migration
+   stops with a message saying what to run.
 
 2. Create your local configuration:
 
@@ -71,6 +85,9 @@ web               templates and static assets (embedded)
    - Set `SESSION_SECRET` to a random value of at least 32 characters, for
      example the output of `openssl rand -hex 32`. The server refuses the
      placeholder value.
+   - Optionally set `OPENAI_API_KEY` and `OPENAI_CHAT_MODEL` to enable search
+     indexing (see [Search indexing](#search-indexing-embeddings)). Keep the
+     key in `.env` or the environment only; never commit it.
 
    Real environment variables always take precedence over `.env`.
 
@@ -88,6 +105,53 @@ web               templates and static assets (embedded)
 
    Open http://localhost:8080. The server refuses to start while migrations are
    pending.
+
+## pgvector
+
+StudyMate stores chunk embeddings in a `vector(1536)` column with an HNSW
+index, which needs pgvector **0.8 or newer** (0.8 added the iterative index
+scans used to filter searches by owner).
+
+**Linux.** Install the package for your PostgreSQL version, for example
+`sudo apt install postgresql-17-pgvector` (Debian/Ubuntu with the PGDG
+repository) or `sudo dnf install pgvector_17` (RHEL/Fedora with PGDG). Or
+build from source:
+
+```sh
+git clone --branch v1.0.0 https://github.com/pgvector/pgvector.git   # latest release tag
+cd pgvector
+make
+sudo make install    # uses pg_config to find the PostgreSQL installation
+```
+
+**macOS.** `brew install pgvector` (for Homebrew's PostgreSQL), or build from
+source as on Linux.
+
+**Windows.** Build with the Microsoft C++ Build Tools (Visual Studio 2019 or
+newer with the "Desktop development with C++" workload). Your PostgreSQL
+installation must include its development files (`include\server` and
+`lib\postgres.lib`; the EDB installer includes them). In an
+"x64 Native Tools Command Prompt for VS", run as Administrator if PostgreSQL
+is under `C:\Program Files`:
+
+```bat
+set "PGROOT=C:\Program Files\PostgreSQL\17"
+git clone --branch v1.0.0 https://github.com/pgvector/pgvector.git
+cd pgvector
+nmake /F Makefile.win
+nmake /F Makefile.win install
+```
+
+Installing the files needs no server restart. Then, as a superuser, enable
+the extension in each database StudyMate uses (including the test
+database):
+
+```sh
+psql -U postgres -d studymate -c "CREATE EXTENSION IF NOT EXISTS vector"
+psql -U postgres -d studymate -c "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
+```
+
+Rolling back the embeddings migration leaves the extension installed.
 
 ## Migrations
 
@@ -127,8 +191,84 @@ Document processing uses:
   (default `5000000`): extraction limits. Text past them is dropped and the
   document shows a notice.
 
-The OpenAI, retrieval and SMTP settings are already read and validated, but
-nothing uses them yet. Their features arrive in later phases.
+OpenAI and search indexing use:
+
+- `OPENAI_API_KEY` (default empty): enables search indexing. Without it the
+  server logs a warning, documents are still processed, and the document
+  page shows indexing as disabled.
+- `OPENAI_BASE_URL` (default `https://api.openai.com/v1`): API root. It must
+  be `https`, except for `localhost`, so the key is never sent in clear text.
+- `OPENAI_CHAT_MODEL` (required with a key): the chat model for question
+  answering in later phases.
+- `OPENAI_EMBEDDING_MODEL` (default `text-embedding-3-small`) and
+  `OPENAI_EMBEDDING_DIMENSIONS` (default `1536`). The dimension must match
+  the database column (1536); the server refuses to start otherwise.
+  text-embedding-3 models accept a `dimensions` parameter, so
+  `text-embedding-3-large` also works at 1536.
+- `OPENAI_TIMEOUT` (default `60s`): time limit for one HTTP request.
+- `OPENAI_MAX_RETRIES` (default `3`): retries after rate limits, server
+  errors, timeouts and network errors.
+- `EMBEDDING_WORKERS` (default `1`), `EMBEDDING_BATCH_SIZE` (default `100`
+  chunks per request), `EMBEDDING_POLL_INTERVAL` (default `10s`) and
+  `EMBEDDING_MAX_ATTEMPTS` (default `5` worker runs after temporary errors).
+
+`CHUNK_SIZE` is limited to 8000 characters so every chunk fits the embedding
+models' input limit. The retrieval and SMTP settings are read and validated,
+but nothing uses them yet.
+
+## Search indexing (embeddings)
+
+When a document's chunks are stored, it is queued for search indexing. A
+separate pool of background workers (`EMBEDDING_WORKERS`) embeds its chunks
+with the OpenAI embeddings API and stores the vectors in
+`document_chunks.embedding`. The document page shows the state under
+**Search indexing** and refreshes while it runs.
+
+```
+none --chunks stored--> pending --claim--> processing --all chunks embedded--> ready
+processing --input rejected by the API--> failed --Retry indexing--> pending
+processing --temporary error--> pending (until EMBEDDING_MAX_ATTEMPTS, then failed)
+processing --bad key, no quota, unknown model--> pending (paused; attempt not counted)
+processing --server stopped--> pending (recovered at startup and every 5 minutes)
+```
+
+- **Batches and resuming.** Chunks are sent `EMBEDDING_BATCH_SIZE` at a time
+  (and split further so a request stays under about 250,000 estimated
+  tokens). Each batch is stored as soon as it arrives, so a run that stops
+  part-way resumes with the chunks still missing a vector. Every stored batch
+  also refreshes the run's timestamp, so long documents are not mistaken for
+  abandoned ones.
+- **Retries.** The client retries `429`, `5xx`, timeouts and network errors
+  with exponential back-off (1 s doubling up to 30 s, half of each delay
+  random) and honors `Retry-After` / `retry-after-ms` up to 60 s. Auth
+  (`401`/`403`), quota (`insufficient_quota`) and validation (`400`, `404`)
+  errors are not retried. When retries run out, the worker puts the document
+  back in the queue and backs off.
+- **Configuration problems** (bad key, exhausted quota, unknown model) pause
+  indexing without using up documents' attempts; it resumes on its own once
+  the configuration is fixed and the server restarted.
+- **Re-processing** a document replaces its chunks, which removes their
+  vectors and queues the document again. A worker still busy with the old
+  chunks has its writes rejected.
+- **Model changes.** Each document records the model and dimension of its
+  vectors. At startup, documents embedded with a different model are queued
+  again and their old vectors are cleared before new ones are stored, so
+  vectors from different models are never mixed.
+- **Token usage.** Every API response's `usage` is recorded in the
+  `ai_usage` table per user, document, operation (`embedding` or `chat`) and
+  model. Only counts are stored, never text.
+- **Privacy in logs.** The API key is only sent in the `Authorization`
+  header and is redacted from any error text; request content is never
+  logged.
+- **Index.** `document_chunks.embedding` has an HNSW index with cosine
+  distance. HNSW was chosen over IVFFlat because it can be built on an empty
+  table and stays accurate as documents are added, while IVFFlat's clusters
+  come from the rows present when the index is built and need rebuilding.
+  The repository's `SearchSimilar` query (the basis for semantic search in
+  the next phase) filters by owner and model and enables
+  `hnsw.iterative_scan` so filtering does not cut results short.
+- **Chat.** `service.ChatService` sends chat completions with the configured
+  chat model and records their usage. It is not used by any page yet.
 
 ## Tests
 
@@ -137,16 +277,20 @@ go test ./...
 ```
 
 The repository and migration integration tests need a real PostgreSQL
-database. The test helper drops and recreates the `public` schema, so the
-tests refuse to run unless the database name contains `test`:
+database with pgvector. The test helper drops every table, function and type
+in the `public` schema (but not extensions), so the tests refuse to run
+unless the database name contains `test`:
 
 ```sh
 psql -U postgres -c "CREATE DATABASE studymate_test OWNER studymate"
+psql -U postgres -d studymate_test -c "CREATE EXTENSION IF NOT EXISTS vector"
 STUDYMATE_TEST_DATABASE_URL="postgres://studymate:studymate@localhost:5432/studymate_test?sslmode=disable" \
   go test -p 1 ./...
 ```
 
-These tests are skipped when the variable is unset.
+These tests are skipped when the variable is unset. No test calls the real
+OpenAI API: the client is tested against `httptest` servers and the services
+against in-memory fakes.
 
 ## Security notes
 
