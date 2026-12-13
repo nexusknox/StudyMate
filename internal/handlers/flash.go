@@ -17,6 +17,8 @@ var flashMessages = map[string]string{
 	"document_uploaded":          "Your document was uploaded. Its text is being extracted in the background.",
 	"document_retry":             "The document was queued for processing again.",
 	"document_retry_unavailable": "Only documents whose processing failed can be retried.",
+	"index_retry":                "The document was queued for search indexing again.",
+	"index_retry_unavailable":    "Only documents whose search indexing failed can be retried.",
 	"document_renamed":           "The document was renamed.",
 	"document_deleted":           "The document was deleted.",
 	"collection_created":         "The collection was created.",

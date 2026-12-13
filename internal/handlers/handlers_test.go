@@ -38,12 +38,22 @@ type app struct {
 	processor *service.ProcessingService
 	// notified counts processing wake-ups requested by uploads and retries.
 	notified *atomic.Int32
+	// embedder runs queued search indexing on demand, with embedder fake
+	// vectors; indexingNotified counts indexing wake-ups.
+	embedder         *service.EmbeddingService
+	indexingNotified *atomic.Int32
 }
 
 // testMaxUpload is the per-file upload limit used by handler tests.
 const testMaxUpload = 64 << 10
 
+// newApp returns an app with search indexing disabled (no API key).
 func newApp(t *testing.T) *app {
+	t.Helper()
+	return newAppWithIndexing(t, false)
+}
+
+func newAppWithIndexing(t *testing.T, indexing bool) *app {
 	t.Helper()
 	logger := testutil.DiscardLogger()
 	hasher, err := auth.NewPasswordHasher(bcrypt.MinCost)
@@ -79,6 +89,15 @@ func newApp(t *testing.T) *app {
 		t.Fatal(err)
 	}
 	collectionSvc := service.NewCollectionService(store.Collections())
+	indexingNotified := &atomic.Int32{}
+	indexingSvc := service.NewIndexingService(store.Embeddings(), indexing, logger,
+		service.WithQueueNotifier(func() { indexingNotified.Add(1) }))
+	embedder, err := service.NewEmbeddingService(store.Embeddings(), vectorStub{}, store.Usage(), service.EmbeddingOptions{
+		Model: "stub-embedding", Dimensions: 3, BatchSize: 10, MaxAttempts: 2, StaleAfter: time.Hour,
+	}, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	var h *handlers.Handlers
 	csrf := middleware.NewCSRF(signer, false, handlers.UploadRequestLimit(testMaxUpload), logger, func(w http.ResponseWriter, r *http.Request) {
@@ -89,6 +108,7 @@ func newApp(t *testing.T) *app {
 		Account:        accountSvc,
 		Docs:           docSvc,
 		Collections:    collectionSvc,
+		Indexing:       indexingSvc,
 		Renderer:       renderer,
 		Cookie:         middleware.SessionCookie{Name: "sid"},
 		CSRF:           csrf,
@@ -100,7 +120,7 @@ func newApp(t *testing.T) *app {
 	srv := httptest.NewServer(h.Routes(web.Static()))
 	t.Cleanup(srv.Close)
 	return &app{server: srv, sessions: sessions, clock: clock, storageDir: storageDir,
-		processor: processor, notified: notified}
+		processor: processor, notified: notified, embedder: embedder, indexingNotified: indexingNotified}
 }
 
 // browser is an HTTP client with a cookie jar that does not follow redirects.

@@ -217,6 +217,8 @@ func (h *Handlers) documentPage(w http.ResponseWriter, r *http.Request, status i
 		"Collections": in,
 		"Available":   available,
 		"HasAny":      len(all) > 0,
+		// Whether search indexing runs, for explaining pending embeddings.
+		"IndexingEnabled": h.indexingEnabled(),
 	}
 	h.Renderer.Render(w, status, "document", p)
 }

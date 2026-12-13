@@ -31,6 +31,13 @@ type AccountService interface {
 	ChangePassword(ctx context.Context, userID, currentSessionID int64, in service.PasswordInput) error
 }
 
+// IndexingService is the search indexing (embeddings) behaviour the
+// handlers need. A nil IndexingService means indexing is disabled.
+type IndexingService interface {
+	Enabled() bool
+	Retry(ctx context.Context, userID, id int64) error
+}
+
 // Pinger reports database health.
 type Pinger interface {
 	PingContext(ctx context.Context) error
@@ -42,6 +49,7 @@ type Deps struct {
 	Account     AccountService
 	Docs        DocumentService
 	Collections CollectionService
+	Indexing    IndexingService
 	Renderer    *render.Renderer
 	Cookie      middleware.SessionCookie
 	CSRF        *middleware.CSRF
@@ -56,6 +64,11 @@ type Deps struct {
 type Handlers struct {
 	Deps
 	flash flashCookie
+}
+
+// indexingEnabled reports whether chunk embeddings are being computed.
+func (h *Handlers) indexingEnabled() bool {
+	return h.Indexing != nil && h.Indexing.Enabled()
 }
 
 func New(d Deps) *Handlers {

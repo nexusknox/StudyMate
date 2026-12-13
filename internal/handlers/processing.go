@@ -29,6 +29,27 @@ func (h *Handlers) RetryDocument(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/documents/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
 }
 
+// RetryIndexing queues a document whose search indexing (embeddings)
+// failed for another try.
+func (h *Handlers) RetryIndexing(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r, "id")
+	if !ok || h.Indexing == nil {
+		h.NotFound(w, r)
+		return
+	}
+	err := h.Indexing.Retry(r.Context(), currentUserID(r), id)
+	switch {
+	case err == nil:
+		h.flash.set(w, "index_retry")
+	case errors.Is(err, models.ErrInvalidState):
+		h.flash.set(w, "index_retry_unavailable")
+	default:
+		h.notFoundOrError(w, r, err)
+		return
+	}
+	http.Redirect(w, r, "/documents/"+strconv.FormatInt(id, 10), http.StatusSeeOther)
+}
+
 // DocumentText shows the document's extracted text, chunk by chunk.
 func (h *Handlers) DocumentText(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r, "id")
@@ -70,6 +91,11 @@ type documentStatus struct {
 	Label   string                `json:"label"`
 	Message string                `json:"message"`
 	Chunks  int                   `json:"chunks"`
+	// Search indexing (embeddings) state.
+	IndexStatus  models.EmbeddingStatus `json:"index_status"`
+	IndexLabel   string                 `json:"index_label"`
+	IndexMessage string                 `json:"index_message"`
+	IndexEnabled bool                   `json:"index_enabled"`
 }
 
 // DocumentStatus reports a document's processing status as JSON, for the
@@ -93,5 +119,6 @@ func (h *Handlers) DocumentStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(documentStatus{Status: doc.Status, Label: doc.Status.Label(),
-		Message: doc.StatusMessage, Chunks: doc.ChunkCount})
+		Message: doc.StatusMessage, Chunks: doc.ChunkCount, IndexStatus: doc.EmbeddingStatus,
+		IndexLabel: doc.EmbeddingStatus.Label(), IndexMessage: doc.EmbeddingMessage, IndexEnabled: h.indexingEnabled()})
 }
